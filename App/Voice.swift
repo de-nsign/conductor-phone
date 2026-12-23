@@ -166,10 +166,29 @@ final class Voice {
             let ok = !r.text.isEmpty && r.sure >= Self.sureMin
             log(String(format: "голос: iPhone, %.1f с записи за %.2f с, уверенность %.2f, память %d МБ", r.audio, r.took, r.sure, Self.memory() >> 20)
                 + (ok ? "" : ", отдаю Маку"))
+            if ok { compare(url, r) }
             return ok ? r.text : nil
         } catch {
             log("голос: на Мак, \(error.localizedDescription)")
             return nil
+        }
+    }
+
+    private func compare(_ url: URL, _ r: Giga.Out) {
+        let n = UserDefaults.standard.integer(forKey: "voiceCompared")
+        guard n < 10, let audio = try? Data(contentsOf: url) else { return }
+        #if targetEnvironment(macCatalyst)
+        let free = 0
+        #else
+        let free = Int(os_proc_available_memory() >> 20)
+        #endif
+        let head: JSON = ["text": r.text, "audio": r.audio, "took": r.took, "sure": r.sure, "memory_mb": Int(Self.memory() >> 20), "free_mb": free,
+                          "build": Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? ""]
+        guard var body = try? JSONSerialization.data(withJSONObject: head) else { return }
+        body.append(0x0A); body.append(audio)
+        Task { [api] in
+            guard (try? await api.postBlob("/api/voicecheck", body, type: "application/octet-stream")) != nil else { return }
+            UserDefaults.standard.set(n + 1, forKey: "voiceCompared")
         }
     }
 
