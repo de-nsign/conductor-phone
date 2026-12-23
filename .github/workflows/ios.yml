@@ -44,7 +44,7 @@ jobs:
       matrix:
         include:
           - { part: done, tests: testDoneChat }
-          - { part: text, tests: testWholeTextAndPlus testVoiceKept testList }
+          - { part: text, tests: testWholeTextAndPlus testVoiceKept testList testNewCreates }
           - { part: rest, tests: testLiveChat testAsk testNewChat }
           - { part: look, tests: testLight }
     steps:

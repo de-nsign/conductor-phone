@@ -102,6 +102,7 @@ bash phone/ios/typecheck.sh
 FILES = {'phone/README.md': '# Кондуктор с телефона\n\nВкладки Кондуктора на iPhone: список, переписка, отправка текстом, '
          'голосом и с фото.\n\n- **Ссылки** нажимаются все.\n- Файл открывается экраном чтения.\n\n```\nbash phone/ios/build.sh\n```\n'}
 LOG = []
+NEW = {'at': 0, 'asked': 0}
 
 def items_of(sid):
     return ASK_ITEMS if sid == ASK else TEXT_ITEMS if sid == TEXT else CHATS.get(sid, CHATS[DONE])
@@ -142,6 +143,15 @@ class H(BaseHTTPRequestHandler):
                                        {'agent': 'claude', 'model': 'sonnet-5-5-1m', 'label': 'Sonnet 5.5', 'efforts': efforts[:5], 'fast': False}]})
         if parts == ['api', 'repos']:
             return self._json({'repos': [{'id': 'r-site', 'name': 'site'}, {'id': 'r-app', 'name': 'app'}]})
+        if parts == ['api', 'new']:
+            NEW['asked'] += 1
+            if NEW['asked'] == 3:
+                self.send_response(502)
+                self.send_header('Content-Length', '0')
+                self.end_headers()
+                return None
+            done = time.time() - NEW['at'] > 6
+            return self._json({'ok': True, 'state': 'sent' if done else 'creating', 'id': LIVE if done else ''})
         if parts == ['api', 'workspaces']:
             return self._json({'workspaces': [{'id': t['workspace_id'], 'name': t['title'], 'branch': t['branch'],
                                                'repo': t['repo'], 'model': t['model'], 'effort': t['effort']} for t in TABS]})
@@ -184,7 +194,8 @@ class H(BaseHTTPRequestHandler):
             return self._json({'error': 'расшифровка не вышла'}, 500) if n == 0 else self._json({'text': 'Проверка голоса'})
         LOG.append('POST ' + self.path + ' ' + body[:300])
         if self.path == '/api/new':
-            return self._json({'ok': True, 'id': LIVE, 'workspace_id': 'ws-live-0001'})
+            NEW.update(at=time.time(), asked=0)
+            return self._json({'ok': True, 'state': 'creating', 'id': '', 'key': 'k'})
         return self._json({'ok': True})
 
 if __name__ == '__main__':

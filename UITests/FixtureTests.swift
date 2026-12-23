@@ -150,7 +150,7 @@ final class FixtureTests: XCTestCase {
         sleep(1)
         let word = msg.label.split(separator: " ", maxSplits: 2).map(String.init)
         guard word.count == 3, let x = Double(word[0]), let y = Double(word[1]) else { shot("16-text-selected"); return XCTFail("слово не выделилось: \(msg.label.prefix(60))") }
-        zero.withOffset(CGVector(dx: x, dy: y + 4)).press(forDuration: 0.3, thenDragTo: zero.withOffset(CGVector(dx: msg.frame.maxX - 6, dy: msg.frame.maxY - 6)),
+        zero.withOffset(CGVector(dx: x, dy: y + 4)).press(forDuration: 0.3, thenDragTo: zero.withOffset(CGVector(dx: msg.frame.maxX - 6, dy: msg.frame.maxY + 40)),
                                                          withVelocity: .slow, thenHoldForDuration: 0.5)
         sleep(1)
         shot("16-text-selected")
@@ -224,6 +224,20 @@ final class FixtureTests: XCTestCase {
         el("askOption-1").tap()
         sleep(1)
         shot("12-ask-picked")
+    }
+
+    func testNewCreates() {
+        el("newChat").tap()
+        XCTAssertTrue(el("repoPicker").waitForExistence(timeout: 10), "нет выбора репо")
+        el("composerField").tap()
+        app.typeText("proverka")
+        el("sendButton").tap()
+        let creating = app.staticTexts["Мак принял, создаётся рабочее место…"]
+        XCTAssertTrue(creating.waitForExistence(timeout: 5), "не видно, что место создаётся")
+        shot("19-new-creating")
+        XCTAssertTrue(app.staticTexts["нет связи с Маком, повторяю…"].waitForExistence(timeout: 6), "о пропавшем ответе не сказано")
+        XCTAssertTrue(el("chatTitle").waitForExistence(timeout: 25), "чат не открылся сам")
+        shot("19b-new-opened")
     }
 
     func testNewChat() {

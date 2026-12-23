@@ -312,6 +312,11 @@ final class AppModel {
 
     private func deliver(_ o: Outgoing) async {
         do {
+            if o.path == "/api/new" {
+                _ = try await create(o.body) { _ in }
+                dropOut(o.id); await loadTabs()
+                return
+            }
             let r = try await api.act(o.path, o.body, forever: true, onRetry: { [weak self] in
                 Task { @MainActor in self?.setState(o.id, "net") }
             })
@@ -333,7 +338,7 @@ final class AppModel {
     }
 
     func sendNew(ws: String?, repo: String? = nil, typed: String, mentions: [String], files: [String], model: String?, effort: String?,
-                 agent: String, onRetry: @escaping @Sendable () -> Void) async throws -> String {
+                 agent: String, onNote: @escaping @Sendable (String) -> Void) async throws -> String {
         let text = ([typed] + mentions).filter { !$0.isEmpty }.joined(separator: " ")
         let key = API.newKey()
         var body = ["text": text, "agent": agent, "key": key]
@@ -345,7 +350,21 @@ final class AppModel {
                          draft: "new", at: Date.now.timeIntervalSince1970)
         out.append(o); keepOutbox()
         defer { dropOut(key) }
-        let r = try await api.act("/api/new", body, forever: true, onRetry: onRetry)
+        return try await create(body, onNote)
+    }
+
+    private func create(_ body: [String: String], _ onNote: @escaping @Sendable (String) -> Void) async throws -> String {
+        let lost: @Sendable () -> Void = { onNote("нет связи с Маком, повторяю…") }
+        var body = body
+        body["ack"] = "1"
+        var r = try await api.act("/api/new", body, forever: true, onRetry: lost)
+        let key = r.s("key") ?? body["key"] ?? ""
+        while r.s("state") == "creating" {
+            onNote(body["repo"] == nil ? "Мак принял, создаётся вкладка…" : "Мак принял, создаётся рабочее место…")
+            try await Task.sleep(for: .seconds(1))
+            r = try await api.again(forever: true, onRetry: lost) { try await self.api.get("/api/new?key=" + q(key)) }
+        }
+        if r.s("state") == "failed" { throw APIError(message: r.s("error") ?? "Кондуктор не создал вкладку") }
         return r.s("id") ?? ""
     }
 

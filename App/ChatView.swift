@@ -631,7 +631,7 @@ struct NewChatView: View {
         ScrollView {
             VStack {
                 if let sent {
-                    Bubble(text: AttributedString(sent.text), files: sent.files, note: note, pending: true)
+                    Bubble(text: AttributedString(sent.text), files: sent.files, note: note, pending: true).accessibilityIdentifier("newNote")
                 } else {
                     Text(here == nil ? "Первое сообщение заведёт новое рабочее место в выбранном репо" : "Первое сообщение создаст новую вкладку в этом рабочем месте")
                         .font(.ui(15)).foregroundStyle(Theme.faint)
@@ -705,15 +705,15 @@ struct NewChatView: View {
 
     private func send(_ typed: String, _ mentions: [String], _ files: [String]) {
         guard preset != nil || repo != nil else { return }
-        sent = (typed, files); note = preset == nil ? "заводится рабочее место…" : "отправляется…"
+        sent = (typed, files); note = "отправляется…"
         let tok = token
         let m = mdl
         let ws = preset, rp = preset == nil ? repo : nil
         Task {
             do {
                 let id = try await model.sendNew(ws: ws, repo: rp, typed: typed, mentions: mentions, files: files, model: m.model, effort: m.effort, agent: m.agent,
-                                                 onRetry: { Task { @MainActor in note = "нет связи с Маком, повторяю…" } })
-                note = "дошло, вкладка создаётся…"
+                                                 onNote: { n in Task { @MainActor in note = n } })
+                note = "готово, открываю…"
 
                 for _ in 0..<45 {
                     await model.loadTabs()
