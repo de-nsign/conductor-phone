@@ -293,9 +293,16 @@ struct SettingsSheet: View {
                     Text("Сейчас: \(model.api.base?.absoluteString ?? "нет связи"). Пусто — адрес, зашитый при сборке. Нужен Tailscale на iPhone.")
                 }
                 Section {
-                    Text(model.voice.modelText).font(.ui(14)).foregroundStyle(Theme.body).accessibilityIdentifier("voiceModel")
+                    HStack(spacing: 8) {
+                        if model.voice.model == .ready { Image(systemName: "checkmark.circle.fill").foregroundStyle(.green) }
+                        Text(model.voice.modelText).font(.ui(14)).foregroundStyle(Theme.body).accessibilityIdentifier("voiceModel")
+                    }
                     if case .loading(let p) = model.voice.model { ProgressView(value: p).tint(Theme.link) }
-                    if case .failed = model.voice.model { Button("Попробовать снова") { model.voice.prepare() } }
+                    switch model.voice.model {
+                    case .failed: Button("Скачать ещё раз") { model.voice.prepare() }
+                    case .none: Button("Скачать") { model.voice.prepare() }
+                    default: EmptyView()
+                    }
                 } header: { Text("Голос") }
                 Section {
                     Text(browser.isEmpty ? "…" : browser).font(.ui(14)).foregroundStyle(Theme.body)
