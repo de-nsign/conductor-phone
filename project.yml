@@ -30,7 +30,7 @@ targets:
         INFOPLIST_KEY_CFBundleDisplayName: Кондуктор
         INFOPLIST_KEY_UILaunchScreen_Generation: YES
         INFOPLIST_KEY_UISupportedInterfaceOrientations: UIInterfaceOrientationPortrait
-        INFOPLIST_KEY_NSMicrophoneUsageDescription: Голосовое сообщение агенту: распознаёт сам iPhone, если не вышло — твой Мак.
+        INFOPLIST_KEY_NSMicrophoneUsageDescription: "Голосовое сообщение агенту: распознаёт сам iPhone, если не вышло — твой Мак."
         INFOPLIST_KEY_NSCameraUsageDescription: Фото с камеры для сообщения агенту.
         INFOPLIST_KEY_NSLocalNetworkUsageDescription: Приложение ходит на твой Мак за вкладками Кондуктора.
         INFOPLIST_KEY_ITSAppUsesNonExemptEncryption: NO
