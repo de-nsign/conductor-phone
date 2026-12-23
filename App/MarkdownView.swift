@@ -1,0 +1,216 @@
+import SwiftUI
+import UIKit
+
+struct MarkdownView: View {
+    var blocks: [MDBlock]
+    var size: CGFloat = 16.5
+    var color: Color = Theme.body
+    var body: some View {
+        MessageText(blocks: blocks, size: size, color: color).frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+struct BlockView: View {
+    var block: MDBlock
+    var color: Color
+    var body: some View {
+        switch block {
+        case .code(let s): CodeBlock(text: s)
+        case .rule: Rectangle().fill(Theme.line).frame(height: 1).padding(.vertical, 2)
+        case .table(let head, let rows):
+
+            Grid(alignment: .topLeading, horizontalSpacing: 12, verticalSpacing: 8) {
+                GridRow { ForEach(Array(head.enumerated()), id: \.offset) { _, c in Text(c).font(.ui(14, .semibold)).foregroundStyle(Theme.text).frame(maxWidth: .infinity, alignment: .leading) } }
+                Rectangle().fill(Theme.line).frame(height: 1).gridCellUnsizedAxes(.horizontal)
+                ForEach(Array(rows.enumerated()), id: \.offset) { _, r in
+                    GridRow { ForEach(Array(r.enumerated()), id: \.offset) { _, c in Text(c).font(.ui(14)).foregroundStyle(color).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading) } }
+                }
+            }
+            .padding(12)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(Theme.card, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        case .image(let alt, let src): FeedImage(src: src, alt: alt)
+        case .para, .heading, .quote, .list: EmptyView()
+        }
+    }
+}
+
+struct CodeBlock: View {
+    var text: String
+    var body: some View {
+        ZStack(alignment: .topTrailing) {
+            RichText(text: AttributedString(text), size: 13.5, color: Theme.body, mono: true, lineSpacing: 2)
+                .padding(.leading, 14).padding(.trailing, 40).padding(.vertical, 12)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            CopyButton(text: text).padding(6)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Theme.card, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+    }
+}
+
+struct CopyButton: View {
+    var text: String
+    var small = false
+    @State private var done = false
+    var body: some View {
+        Button {
+            UIPasteboard.general.string = text
+            done = true
+            Task { try? await Task.sleep(for: .seconds(2)); done = false }
+        } label: {
+            Image(systemName: done ? "checkmark" : "square.on.square").font(.system(size: small ? 12 : 13, weight: .medium))
+                .foregroundStyle(done ? Theme.green : Theme.dim).frame(width: 30, height: 30).contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Скопировать")
+    }
+}
+
+@MainActor
+enum ImageStore {
+    static let cache = NSCache<NSString, UIImage>()
+    static func load(_ api: API, src: String, width: Int?) async -> UIImage? {
+        let key = "\(src)|\(width ?? 0)" as NSString
+        if let hit = cache.object(forKey: key) { return hit }
+        let data: Data?
+        if src.hasPrefix("http://") || src.hasPrefix("https://") {
+            guard let u = Markdown.webURL(src) else { return nil }
+            data = try? await URLSession.shared.data(from: u).0
+        } else {
+            data = try? await api.data("/api/image?path=\(q(src))" + (width.map { "&w=\($0)" } ?? ""))
+        }
+        guard let data, let img = UIImage(data: data) else { return nil }
+        cache.setObject(img, forKey: key)
+        return img
+    }
+}
+
+struct FeedImage: View {
+    @Environment(AppModel.self) private var model
+    var src: String
+    var alt: String
+    @State private var image: UIImage?
+    @State private var failed = false
+
+    var body: some View {
+        Group {
+            if let image {
+                let tall = image.size.height > image.size.width * 2
+                Button { model.image = ImageRef(src: src, alt: alt) } label: {
+                    if tall {
+                        Color.clear.frame(height: 320).overlay(alignment: .top) {
+                            Image(uiImage: image).resizable().aspectRatio(contentMode: .fill)
+                        }.clipped()
+                    } else {
+                        Image(uiImage: image).resizable().aspectRatio(contentMode: .fit).frame(maxHeight: 420)
+                    }
+                }
+                .buttonStyle(.plain)
+                .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+            } else if failed {
+                Text("Картинка не открылась" + (alt.isEmpty ? "" : ": \(alt)")).font(.ui(14)).foregroundStyle(Theme.dim)
+            } else {
+                RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Theme.card).frame(height: 160)
+                    .overlay { ProgressView() }
+            }
+        }
+        .task(id: src) {
+            let w = 1200
+            image = await ImageStore.load(model.api, src: src, width: w)
+            failed = image == nil
+        }
+    }
+}
+
+struct ImageViewer: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.dismiss) private var dismiss
+    var ref: ImageRef
+    @State private var image: UIImage?
+    @State private var note = "Загружаю…"
+
+    var body: some View {
+        ZStack(alignment: .topTrailing) {
+            Color.black.opacity(0.94).ignoresSafeArea()
+            if let image { ZoomView(image: image, onClose: { dismiss() }).ignoresSafeArea() }
+            else { Text(note).font(.ui(15)).foregroundStyle(Theme.dim).frame(maxWidth: .infinity, maxHeight: .infinity) }
+            GlassCircle(icon: "xmark") { dismiss() }.padding(.trailing, 16).padding(.top, 8)
+                .accessibilityLabel("Закрыть")
+        }
+        .presentationBackground(.clear)
+        .environment(\.colorScheme, .dark)
+        .task {
+            image = await ImageStore.load(model.api, src: ref.src, width: nil)
+            if image == nil { note = "Картинка не открылась" }
+        }
+    }
+}
+
+struct ZoomView: UIViewRepresentable {
+    var image: UIImage
+    var onClose: () -> Void
+
+    func makeCoordinator() -> Coord { Coord(self) }
+    func makeUIView(context: Context) -> UIScrollView {
+        let sv = UIScrollView()
+        sv.delegate = context.coordinator
+        sv.minimumZoomScale = 1; sv.maximumZoomScale = 6
+        sv.showsVerticalScrollIndicator = false; sv.showsHorizontalScrollIndicator = false
+        sv.contentInsetAdjustmentBehavior = .never
+        sv.alwaysBounceVertical = true
+        let iv = UIImageView(image: image)
+        iv.contentMode = .scaleAspectFit
+        sv.addSubview(iv)
+        context.coordinator.iv = iv
+        let dbl = UITapGestureRecognizer(target: context.coordinator, action: #selector(Coord.double(_:)))
+        dbl.numberOfTapsRequired = 2
+        sv.addGestureRecognizer(dbl)
+        return sv
+    }
+    func updateUIView(_ sv: UIScrollView, context: Context) {
+        DispatchQueue.main.async { context.coordinator.layout(sv) }
+    }
+
+    final class Coord: NSObject, UIScrollViewDelegate {
+        var parent: ZoomView
+        weak var iv: UIImageView?
+        private var laid = CGSize.zero
+        init(_ p: ZoomView) { parent = p }
+
+        func layout(_ sv: UIScrollView) {
+            guard let iv, sv.bounds.size != laid, sv.bounds.width > 0 else { return }
+            laid = sv.bounds.size
+            let s = parent.image.size
+            let pad: CGFloat = 12
+            let k = min((sv.bounds.width - 2 * pad) / s.width, (sv.bounds.height - 2 * pad) / s.height)
+            sv.zoomScale = 1
+            iv.frame = CGRect(x: 0, y: 0, width: s.width * k, height: s.height * k)
+            sv.contentSize = iv.frame.size
+            let fitW = (sv.bounds.width - 2 * pad) / iv.frame.width
+            sv.maximumZoomScale = max(4, s.width / iv.frame.width * 2, fitW * 2)
+            if iv.frame.height * fitW > sv.bounds.height * 2 { sv.zoomScale = fitW }
+            center(sv)
+            if sv.zoomScale > 1 { sv.contentOffset = CGPoint(x: 0, y: -sv.contentInset.top) }
+        }
+        func center(_ sv: UIScrollView) {
+            guard let iv else { return }
+            let x = max(0, (sv.bounds.width - iv.frame.width) / 2), y = max(0, (sv.bounds.height - iv.frame.height) / 2)
+            sv.contentInset = UIEdgeInsets(top: y, left: x, bottom: y, right: x)
+        }
+        func viewForZooming(in scrollView: UIScrollView) -> UIView? { iv }
+        func scrollViewDidZoom(_ sv: UIScrollView) { center(sv) }
+        func scrollViewDidEndDragging(_ sv: UIScrollView, willDecelerate decelerate: Bool) {
+
+            if sv.zoomScale <= 1.01, sv.contentOffset.y + sv.contentInset.top < -90 { parent.onClose() }
+        }
+        @objc func double(_ g: UITapGestureRecognizer) {
+            guard let sv = g.view as? UIScrollView, let iv else { return }
+            if sv.zoomScale > 1.05 { sv.setZoomScale(1, animated: true); return }
+            let p = g.location(in: iv)
+            let k = max(2.5, (sv.bounds.width - 24) / iv.bounds.width)
+            let w = sv.bounds.width / k, h = sv.bounds.height / k
+            sv.zoom(to: CGRect(x: p.x - w / 2, y: p.y - h / 2, width: w, height: h), animated: true)
+        }
+    }
+}

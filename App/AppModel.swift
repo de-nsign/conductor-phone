@@ -1,0 +1,406 @@
+import SwiftUI
+
+struct DocRef: Hashable { var path: String; var base: String = ""; var sid: String? = nil; var ws: String? = nil }
+
+enum Route: Hashable {
+    case chat(String)
+    case new(ws: String? = nil, repo: String? = nil)
+    case history
+    case doc(DocRef)
+}
+
+struct Outgoing: Identifiable, Codable, Equatable {
+    var id: String
+    var path: String
+    var sid: String?
+    var text: String
+    var typed: String
+    var files: [String]
+    var body: [String: String]
+    var draft: String
+    var at: Double
+    var state: String = "up"
+    var norm: String { AppModel.norm(text) }
+}
+
+@MainActor @Observable
+final class AppModel {
+    let api = API()
+    @ObservationIgnored private(set) lazy var voice = Voice(api: api) { [weak self] in self?.metric($0) }
+
+    var tabs: [Tab] = []
+    var loaded = false
+    var workspaces: [Workspace] = []
+    var limits: Limits?
+    var uiWarn = ""
+    var linkError: String?
+    var closing: Set<String> = []
+    var path: [Route] = []
+    var alert: String?
+    var out: [Outgoing] = []
+    var archived: [String: Tab] = [:]
+    var image: ImageRef?
+    var showLimits = false
+    var showSettings = false
+    var asks: [String: AskState] = [:]
+
+    private(set) var seen: [String: String]
+    private(set) var drafts: [String: String]
+    private var chats: [String: ChatModel] = [:]
+    private var fails = 0
+    private var wsAt = Date.distantPast
+    private var sendTail: Task<Void, Never>?
+    private var loop: Task<Void, Never>?
+    let uiTest = ProcessInfo.processInfo.arguments.contains("-uitest")
+
+    static let outboxTTL: Double = 5 * 3600
+
+    init() {
+        let d = UserDefaults.standard
+        seen = (d.dictionary(forKey: "phone.seen") as? [String: String]) ?? [:]
+        drafts = (d.dictionary(forKey: "phone.drafts") as? [String: String]) ?? [:]
+        if let data = d.data(forKey: "phone.outbox"), let v = try? JSONDecoder().decode([Outgoing].self, from: data) { out = v }
+        if let data = try? Data(contentsOf: Self.modelsFile), let r = (try? JSONSerialization.jsonObject(with: data)) as? JSON { setModels(r) }
+
+        if let data = try? Data(contentsOf: Self.tabsFile), let r = (try? JSONSerialization.jsonObject(with: data)) as? JSON {
+            tabs = r.a("tabs").map(Tab.init); limits = Limits(r.o("limits")); loaded = !tabs.isEmpty
+        }
+    }
+
+    private static let caches = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
+    private static let tabsFile = caches.appendingPathComponent("tabs.json")
+    private static let metricsFile = caches.appendingPathComponent("timing.log")
+    @ObservationIgnored private var savedTabs = Date.distantPast
+    @ObservationIgnored private var prefetching = false
+
+    func metric(_ line: String) {
+        let f = Self.metricsFile
+        let row = Date.now.formatted(.iso8601) + " " + line + "\n"
+        Task.detached(priority: .utility) {
+            var all = (try? String(contentsOf: f, encoding: .utf8)) ?? ""
+            all += row
+            let lines = all.split(separator: "\n", omittingEmptySubsequences: true)
+            if lines.count > 200 { all = lines.suffix(200).joined(separator: "\n") + "\n" }
+            try? all.write(to: f, atomically: true, encoding: .utf8)
+        }
+    }
+
+    private func prefetch() {
+        guard !prefetching else { return }
+        prefetching = true
+        Task {
+            let t0 = Date.now
+            var n = 0
+            for t in tabs.sorted(by: { ($0.lastAt ?? "") > ($1.lastAt ?? "") }) where tab(t.id) != nil {
+                let c = chat(t.id)
+                if !c.loaded { await c.load(); if c.loaded { n += 1 } }
+            }
+            if n > 0 { metric("заранее загружено чатов: \(n) за \(Int(Date.now.timeIntervalSince(t0) * 1000)) мс") }
+            prefetching = false
+            if ProcessInfo.processInfo.arguments.contains("-measure"), !measured {
+                measured = true
+                for t in tabs.prefix(12) { metric("замер " + (await ChatModel(sid: t.id, app: self).measure())) }
+                metric("замер окончен")
+            }
+        }
+    }
+    @ObservationIgnored private var measured = false
+    @ObservationIgnored private var checked = false
+    @ObservationIgnored private var askedModels = false
+
+    var models: [FavModel] = []
+    var efforts: [String: [String]] = [:]
+    var catalog: [CatalogModel] = []
+    func catalogModel(_ m: String?, _ agent: String) -> CatalogModel? { catalog.first { $0.model == m && $0.agent == agent } }
+
+    func modelName(_ m: String?, _ agent: String = "claude") -> String { catalogModel(m, agent)?.label ?? Fmt.model(m) }
+
+    func modelLabel(_ m: String?, _ effort: String?, _ agent: String = "claude") -> String {
+        [modelName(m, agent), Fmt.effortShort(effort)].filter { !$0.isEmpty }.joined(separator: " ")
+    }
+    var modelsError: String?
+    private static let modelsFile = caches.appendingPathComponent("models.json")
+    private func setModels(_ r: JSON) {
+        let l = r.a("models").map(FavModel.init)
+        if !l.isEmpty, l != models { models = l }
+        let e = (r["efforts"] as? [String: [String]]) ?? [:]
+        if !e.isEmpty, e != efforts { efforts = e }
+        let c = r.a("all").map(CatalogModel.init).filter { !$0.model.isEmpty }
+        if !c.isEmpty, c != catalog { catalog = c }
+    }
+    func loadModels() async {
+        let t0 = Date.now
+        do {
+            let r = try await api.get("/api/models")
+            setModels(r); modelsError = nil
+            metric("модели: с Мака \(Int(Date.now.timeIntervalSince(t0) * 1000)) мс")
+            let f = Self.modelsFile
+            if let d = try? JSONSerialization.data(withJSONObject: r) { Task.detached(priority: .utility) { try? d.write(to: f, options: .atomic) } }
+        } catch is CancellationError {} catch { if models.isEmpty { modelsError = "Не загрузились модели: \(error.localizedDescription)" } }
+    }
+
+    var wake = 0
+
+    func start() {
+        wake += 1
+        if !uiTest { voice.prepare() }
+        if ProcessInfo.processInfo.arguments.contains("-voicecheck"), !checked { checked = true; Task { await voice.check() } }
+        guard loop == nil else { return }
+        loop = Task { [weak self] in
+            while !Task.isCancelled {
+                await self?.loadTabs()
+                try? await Task.sleep(for: .seconds(3))
+            }
+        }
+        resendOutbox()
+    }
+    func stop() { loop?.cancel(); loop = nil }
+
+    private func connect() async -> Bool {
+        var list = API.candidates()
+
+        if let last = UserDefaults.standard.string(forKey: "phone.lastBase"), let i = list.firstIndex(where: { $0.absoluteString == last }), i > 0 {
+            list.insert(list.remove(at: i), at: 0)
+        }
+        if list.isEmpty { linkError = "Адрес Мака не задан"; return false }
+        for u in list {
+            if let r = try? await api.get("/api/tabs", on: u, timeout: 8), r["tabs"] != nil {
+                api.base = u; UserDefaults.standard.set(u.absoluteString, forKey: "phone.lastBase"); return true
+            }
+        }
+        linkError = "Нет связи с Маком. Проверь, что Tailscale на iPhone включён."
+        return false
+    }
+    func reconnect() { api.base = nil; fails = 0; Task { await loadTabs() } }
+
+    func loadTabs() async {
+        if api.base == nil, !(await connect()) { loaded = true; return }
+        do {
+            let r = try await api.get("/api/tabs")
+            let fresh = r.a("tabs").map(Tab.init)
+            if fresh != tabs { tabs = fresh }
+            let warn = r.s("ui") ?? ""
+            if warn != uiWarn { uiWarn = warn }
+            let l = Limits(r.o("limits"))
+            if l != limits { limits = l }
+            fails = 0; loaded = true
+            if !askedModels { askedModels = true; Task { await loadModels() } }
+            if linkError != nil { linkError = nil }
+            let ids = Set(fresh.map(\.id))
+            closing.formIntersection(ids)
+            for k in chats.keys where !ids.contains(k) && archived[k] == nil && !path.contains(.chat(k)) { chats[k] = nil; ChatModel.dropCache(k) }
+            if Date.now.timeIntervalSince(savedTabs) > 30, let d = try? JSONSerialization.data(withJSONObject: ["tabs": r.a("tabs"), "limits": r.o("limits") ?? [:]]) {
+                savedTabs = .now
+                let f = Self.tabsFile
+                Task.detached(priority: .utility) { try? d.write(to: f, options: .atomic) }
+            }
+            prefetch()
+            let known = Set(workspaces.map(\.id))
+            if (workspaces.isEmpty || fresh.contains { !known.contains($0.workspaceId) }) && Date.now.timeIntervalSince(wsAt) > 10 {
+                await loadWorkspaces()
+            }
+        } catch is CancellationError {} catch {
+            fails += 1
+            if fails >= 3 { linkError = "Нет связи с Маком"; if fails % 5 == 0 { api.base = nil } }
+        }
+    }
+
+    var repos: [Repo] = (UserDefaults.standard.array(forKey: "phone.repos") as? [[String: String]] ?? []).map { Repo(["id": $0["id"] ?? "", "name": $0["name"] ?? ""]) }
+    func loadRepos() async {
+        guard let r = try? await api.get("/api/repos") else { return }
+        let list = r.a("repos").map(Repo.init).filter { !$0.name.isEmpty }
+        if !list.isEmpty, list != repos {
+            repos = list
+            UserDefaults.standard.set(list.map { ["id": $0.id, "name": $0.name] }, forKey: "phone.repos")
+        }
+    }
+
+    @discardableResult
+    func loadWorkspaces() async -> Bool {
+        wsAt = .now
+        guard let r = try? await api.get("/api/workspaces") else { return false }
+        let w = r.a("workspaces").map(Workspace.init)
+        if w != workspaces { workspaces = w }
+        return true
+    }
+
+    func tab(_ sid: String) -> Tab? { tabs.first { $0.id == sid } }
+    func workspace(_ id: String) -> Workspace? { workspaces.first { $0.id == id } }
+
+    func chat(_ sid: String) -> ChatModel {
+        if let c = chats[sid] { return c }
+        let c = ChatModel(sid: sid, app: self)
+        chats[sid] = c
+        return c
+    }
+    func dropChat(_ sid: String) { chats[sid] = nil }
+
+    func isUnread(_ t: Tab) -> Bool {
+        guard t.unread, let end = t.endAt else { return false }
+        if let s = seen[t.id], end <= s { return false }
+        return true
+    }
+    func markSeen(_ sid: String) {
+        guard let t = tab(sid), let last = t.lastAt, seen[sid] != last else { return }
+        seen[sid] = last
+        let open = Set(tabs.map(\.id))
+        seen = seen.filter { open.contains($0.key) }
+        UserDefaults.standard.set(seen, forKey: "phone.seen")
+    }
+
+    func draft(_ key: String) -> String { drafts[key] ?? "" }
+    func setDraft(_ key: String, _ v: String) {
+        if v.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { drafts[key] = nil } else { drafts[key] = v }
+        UserDefaults.standard.set(drafts, forKey: "phone.drafts")
+    }
+    func addDraft(_ key: String, _ text: String) {
+        setDraft(key, [draft(key), text].filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty }.joined(separator: " "))
+    }
+
+    func close(_ t: Tab) {
+        closing.insert(t.id)
+        Task {
+            do {
+                var body: JSON = [:]
+                if uiTest { body["auto"] = true }
+                _ = try await api.act("/api/tabs/\(t.id)/close", body)
+                setDraft(t.id, ""); dropChat(t.id)
+                await loadTabs()
+            } catch {
+                closing.remove(t.id)
+                alert = "Не закрылась «\(t.title)»: \(error.localizedDescription)"
+            }
+        }
+    }
+
+    nonisolated static let mention = try! NSRegularExpression(pattern: "@⟦[^⟧]*⟧\\([^)]*\\)")
+    nonisolated static func norm(_ t: String) -> String {
+        let s = mention.stringByReplacingMatches(in: t, range: NSRange(t.startIndex..., in: t), withTemplate: "")
+        return s.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+    }
+    private func keepOutbox() {
+        UserDefaults.standard.set(try? JSONEncoder().encode(out.filter { $0.state != "ok" }), forKey: "phone.outbox")
+    }
+    private func setState(_ key: String, _ s: String) {
+        if let i = out.firstIndex(where: { $0.id == key }), out[i].state != s { out[i].state = s }
+    }
+    private func dropOut(_ key: String) { out.removeAll { $0.id == key }; keepOutbox() }
+
+    func matchOut(_ sid: String, _ text: String) {
+        let n = AppModel.norm(text)
+        if let o = out.first(where: { $0.sid == sid && $0.norm == n }) { dropOut(o.id) }
+    }
+    func outgoing(_ sid: String) -> [Outgoing] { out.filter { $0.sid == sid } }
+
+    func send(sid: String, typed: String, mentions: [String], files: [String], mode: String) {
+        let text = ([typed] + mentions).filter { !$0.isEmpty }.joined(separator: " ")
+        guard !text.isEmpty else { return }
+        let key = API.newKey()
+        let o = Outgoing(id: key, path: "/api/tabs/\(sid)/send", sid: sid, text: text, typed: typed, files: files,
+                         body: ["text": text, "mode": mode, "key": key], draft: sid, at: Date.now.timeIntervalSince1970)
+        out.append(o); keepOutbox()
+        enqueue(o)
+    }
+
+    private func enqueue(_ o: Outgoing) {
+        let prev = sendTail
+        sendTail = Task { [weak self] in
+            await prev?.value
+            await self?.deliver(o)
+        }
+    }
+
+    private func deliver(_ o: Outgoing) async {
+        do {
+            let r = try await api.act(o.path, o.body, forever: true, onRetry: { [weak self] in
+                Task { @MainActor in self?.setState(o.id, "net") }
+            })
+            if r.s("via") == "direct" { alert = "Ушло напрямую, мимо окна Кондуктора: \(r.s("why") ?? "")" }
+            setState(o.id, "ok"); keepOutbox()
+            Task { [weak self] in try? await Task.sleep(for: .seconds(20)); self?.dropOut(o.id) }
+            await loadTabs()
+            if let sid = o.sid { await chats[sid]?.poll() }
+        } catch is CancellationError {} catch {
+            dropOut(o.id)
+            if (error as? APIError)?.status == 404, o.sid != nil {
+                addDraft("new", o.typed)
+                alert = "Вкладку закрыли, пока сообщение не ушло. Текст в «Новом чате»: «\(o.typed.prefix(60))»"
+                return
+            }
+            addDraft(o.draft, o.typed)
+            alert = "Не отправилось, текст вернул в поле: \(error.localizedDescription)"
+        }
+    }
+
+    func sendNew(ws: String?, repo: String? = nil, typed: String, mentions: [String], files: [String], model: String?, effort: String?,
+                 agent: String, onRetry: @escaping @Sendable () -> Void) async throws -> String {
+        let text = ([typed] + mentions).filter { !$0.isEmpty }.joined(separator: " ")
+        let key = API.newKey()
+        var body = ["text": text, "agent": agent, "key": key]
+        if let repo { body["repo"] = repo; UserDefaults.standard.set(repo, forKey: "newRepo") }
+        if let ws { body["workspace_id"] = ws }
+        if let model { body["model"] = model }
+        if let effort { body["effort"] = effort }
+        let o = Outgoing(id: key, path: "/api/new", sid: nil, text: text, typed: typed, files: files, body: body,
+                         draft: "new", at: Date.now.timeIntervalSince1970)
+        out.append(o); keepOutbox()
+        defer { dropOut(key) }
+        let r = try await api.act("/api/new", body, forever: true, onRetry: onRetry)
+        return r.s("id") ?? ""
+    }
+
+    private func resendOutbox() {
+        let now = Date.now.timeIntervalSince1970
+        let pending = out
+        out = []
+        for var o in pending {
+            if now - o.at > AppModel.outboxTTL || o.at > now + 60 { addDraft(o.draft, o.typed); continue }
+            o.state = "up"
+            out.append(o)
+            enqueue(o)
+        }
+        keepOutbox()
+    }
+
+    func openExternal(_ url: URL) {
+        guard url.scheme == "conductorphone" else { return }
+        let c = URLComponents(url: url, resolvingAgainstBaseURL: false)
+        func v(_ n: String) -> String { c?.queryItems?.first { $0.name == n }?.value ?? "" }
+        if url.host == "chat", !v("sid").isEmpty || !v("ws").isEmpty {
+            path = []
+            openChatLink(sid: v("sid"), ws: v("ws"))
+        }
+    }
+
+    func open(_ url: URL, sid: String?, ws: String?, base: String = "") -> OpenURLAction.Result {
+        guard url.scheme == "cphone" else { return .systemAction }
+        let c = URLComponents(url: url, resolvingAgainstBaseURL: false)
+        func v(_ n: String) -> String { c?.queryItems?.first { $0.name == n }?.value ?? "" }
+        switch url.host {
+        case "file": path.append(.doc(DocRef(path: v("path"), base: base, sid: sid, ws: ws)))
+        case "chat": openChatLink(sid: v("sid"), ws: v("ws"))
+        case "image": image = ImageRef(src: v("src"), alt: v("alt"))
+        default: break
+        }
+        return .handled
+    }
+
+    func openChatLink(sid: String, ws: String) {
+        if !sid.isEmpty, tab(sid) != nil { pushChat(sid); return }
+        Task {
+            do {
+                let r = try await api.get("/api/chat?sid=\(q(sid))&ws=\(q(ws))")
+                guard let j = r.o("chat") else { alert = "Такого чата нет в Кондукторе"; return }
+                let t = Tab(j)
+                if tab(t.id) == nil { archived[t.id] = t }
+                pushChat(t.id)
+            } catch { alert = "Чат не открылся: \(error.localizedDescription)" }
+        }
+    }
+    private func pushChat(_ sid: String) {
+        if path.last == .chat(sid) { return }
+        path.append(.chat(sid))
+    }
+}
+
+struct ImageRef: Identifiable { var src: String; var alt: String; var id: String { src } }

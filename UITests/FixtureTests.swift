@@ -1,0 +1,210 @@
+import XCTest
+
+final class FixtureTests: XCTestCase {
+    let env = ProcessInfo.processInfo.environment
+    var base: String { env["PHONE_BASE"] ?? "http://127.0.0.1:8790" }
+    var shots: String { env["SHOTS_DIR"] ?? NSTemporaryDirectory() }
+    var app: XCUIApplication!
+
+    override func setUp() {
+        continueAfterFailure = true
+        app = XCUIApplication()
+        app.launchArguments = ["-uitest", "-serverURL", base]
+        app.launchEnvironment["PHONE_BASE"] = base
+        app.launch()
+        XCTAssertTrue(app.staticTexts["Workspaces"].waitForExistence(timeout: 30), "главная не открылась")
+    }
+
+    func shot(_ name: String) {
+        let png = XCUIScreen.main.screenshot().pngRepresentation
+        try? FileManager.default.createDirectory(atPath: shots, withIntermediateDirectories: true)
+        try? png.write(to: URL(fileURLWithPath: shots).appendingPathComponent(name + ".png"))
+        let a = XCTAttachment(data: png, uniformTypeIdentifier: "public.png"); a.name = name; a.lifetime = .keepAlways; add(a)
+    }
+
+    func el(_ id: String) -> XCUIElement { app.descendants(matching: .any)[id].firstMatch }
+
+    func open(_ title: String) {
+        let row = el("tab-\(title)")
+        XCTAssertTrue(row.waitForExistence(timeout: 20), "нет вкладки \(title)")
+        row.tap()
+        XCTAssertTrue(el("chatTitle").waitForExistence(timeout: 10), "чат не открылся")
+        sleep(3)
+        print("feedState \(title): \(feed())")
+    }
+
+    func feed() -> String { (el("feedState").value as? String) ?? "-" }
+
+    func back() {
+        app.navigationBars.buttons.element(boundBy: 0).tap()
+        sleep(1)
+    }
+
+    func dragSideways(_ name: String) {
+        let probe = el("composerField")
+        let x0 = probe.frame.minX
+        let a = app.coordinate(withNormalizedOffset: CGVector(dx: 0.85, dy: 0.45))
+        let b = app.coordinate(withNormalizedOffset: CGVector(dx: 0.10, dy: 0.45))
+        a.press(forDuration: 0.05, thenDragTo: b, withVelocity: .slow, thenHoldForDuration: 0.4)
+        XCTAssertTrue(probe.exists, "\(name): после смахивания влево чат закрылся")
+        XCTAssertEqual(probe.frame.minX, x0, accuracy: 2, "\(name): экран уехал вбок (52474)")
+    }
+
+    func testList() {
+        XCTAssertTrue(el("tab-Проверка разделов: всё готово").waitForExistence(timeout: 20))
+        sleep(2)
+        shot("01-list")
+
+        let row = el("tab-Список задач на неделю")
+        row.swipeLeft()
+        sleep(1)
+        shot("02-archive-swipe")
+        XCTAssertTrue(app.buttons["Архив"].waitForExistence(timeout: 3), "нет кнопки архива")
+    }
+
+    func testDoneChat() {
+        open("Проверка разделов: всё готово")
+        shot("03-chat-done-bottom")
+
+        XCTAssertTrue(el("steps").exists, "шаги хода не свёрнуты")
+        XCTAssertFalse(el("toBottom").exists, "кнопка «вниз» видна в самом низу (52467): \(feed())")
+        dragSideways("законченный чат")
+
+        for _ in 0..<3 { app.swipeDown(velocity: .fast) }
+        sleep(1)
+        XCTAssertTrue(el("toBottom").waitForExistence(timeout: 3), "нет кнопки «вниз», когда лента не внизу")
+        XCTAssertFalse(el("toMine").exists, "стрелка вверх осталась")
+        shot("04-chat-scrolled-up")
+
+        for _ in 0..<25 { app.swipeDown(velocity: .fast) }
+        sleep(3)
+        XCTAssertFalse(app.buttons["Показать раньше"].exists, "кнопка «Показать раньше» (52467)")
+        shot("05-chat-earlier")
+
+        el("toBottom").tap()
+        sleep(2)
+        XCTAssertFalse(el("toBottom").exists, "«вниз» не довела до конца: \(feed())")
+
+        el("composerField").tap()
+        sleep(2)
+        print("keyboard: \(app.keyboards.count), \(feed())")
+        XCTAssertTrue(el("hideKeyboard").waitForExistence(timeout: 4),
+                      "нет кнопки «убрать клавиатуру» (52525): клавиатур \(app.keyboards.count), «вниз» \(el("toBottom").exists), \((el("floatState").value as? String) ?? "-"), \(feed())")
+        shot("06-keyboard")
+        if el("hideKeyboard").exists { el("hideKeyboard").tap() }
+        sleep(1)
+        XCTAssertFalse(app.keyboards.firstMatch.exists, "клавиатура не убралась")
+
+        for _ in 0..<2 { app.swipeDown(velocity: .fast) }
+        sleep(1)
+        el("composerField").tap()
+        sleep(2)
+        XCTAssertTrue(app.keyboards.firstMatch.exists, "нажатие в поле не открыло клавиатуру")
+        XCTAssertTrue(el("hideKeyboard").exists && !el("toBottom").exists, "с клавиатурой кнопка не «опустить клавиатуру»")
+        shot("06b-keyboard-scrolled")
+        if el("hideKeyboard").exists { el("hideKeyboard").tap() }
+        sleep(1)
+        XCTAssertFalse(app.keyboards.firstMatch.exists, "кнопка не опустила клавиатуру")
+        XCTAssertFalse(el("chatMenu").exists, "в шапке чата осталось троеточие")
+
+        let text = app.textViews.element(boundBy: max(0, app.textViews.count - 2))
+        if text.exists {
+            text.press(forDuration: 1.0)
+            sleep(1)
+            shot("07-select-text")
+            XCTAssertTrue(app.menuItems.firstMatch.waitForExistence(timeout: 3) || app.buttons["Copy"].exists || app.buttons["Скопировать"].exists,
+                          "долгое нажатие не дало выделить текст (52524)")
+        }
+    }
+
+    func testLiveChat() {
+        open("Проверка разделов: ход идёт")
+        shot("08-chat-live")
+        XCTAssertFalse(el("toBottom").exists, "идущий чат открылся не в самом низу: \(feed())")
+
+        el("composerField").tap()
+        XCTAssertTrue(el("modelButton").waitForExistence(timeout: 4), "нет подписи модели")
+        let label = el("modelButton").label
+        shot("08b-composer-open")
+        app.swipeDown(velocity: .fast)
+        sleep(1)
+        XCTAssertTrue(label.contains("Opus 5.5 xH"), "подпись модели «\(label)», ждали «Opus 5.5 xH» (52527)")
+
+        XCTAssertTrue(el("steps").exists, "нет группы шагов идущего хода")
+        dragSideways("идущий чат")
+        for _ in 0..<4 { app.swipeDown(velocity: .fast) }
+        sleep(1)
+        shot("09-chat-live-up")
+        shot("10b-thinking")
+    }
+
+    func testWholeTextAndPlus() {
+        open("Выделение текста")
+        shot("15-text")
+        let v = (app.textViews["message"].firstMatch.value as? String) ?? ""
+        XCTAssertTrue(v.contains("Первый абзац") && v.contains("запускаем проверку") && v.contains("дотянуться ползунок"), "сообщение снова разбито на куски: \(v.prefix(80))")
+        app.textViews["message"].firstMatch.press(forDuration: 1.0)
+        sleep(1)
+        if app.buttons["Select All"].exists { app.buttons["Select All"].tap() } else { app.menuItems["Select All"].firstMatch.tap() }
+        sleep(1)
+        shot("16-text-selected")
+        el("newHere").tap()
+        XCTAssertTrue(el("repoPicker").waitForExistence(timeout: 5), "«+» не открыл новый чат")
+        XCTAssertTrue(el("repoPicker").label.contains("app"), "в новом чате не то репо: \(el("repoPicker").label)")
+        shot("17-new-here")
+    }
+
+    func testVoiceKept() {
+        open("Выделение текста")
+        el("mic").tap(); sleep(1); el("mic").tap()
+        XCTAssertTrue(app.alerts.firstMatch.waitForExistence(timeout: 10), "о сбое не сказано")
+        app.alerts.buttons.firstMatch.tap()
+        XCTAssertTrue(el("voiceRetry").waitForExistence(timeout: 5), "запись потерялась")
+        shot("18-voice-kept")
+        el("voiceRetry").tap()
+        XCTAssertTrue(app.textViews.containing(NSPredicate(format: "value CONTAINS 'Проверка голоса'")).firstMatch.waitForExistence(timeout: 10)
+                      || app.staticTexts["Проверка голоса"].exists, "запись не ушла со второго раза")
+        XCTAssertFalse(el("voiceRetry").exists, "отправленная запись осталась")
+    }
+
+    func testLight() {
+        XCUIDevice.shared.appearance = .light
+        defer { XCUIDevice.shared.appearance = .dark }
+        sleep(1); shot("20-list-light")
+        open("Проверка разделов: ход идёт"); shot("21-live-light"); back()
+        open("Выгрузка отчёта"); shot("22-ask-light"); back()
+        open("Выделение текста"); shot("23-text-light")
+        XCUIDevice.shared.appearance = .dark
+        sleep(2); shot("24-text-switched-dark")
+    }
+
+    func testAsk() {
+        open("Выгрузка отчёта")
+        XCTAssertTrue(el("askOption-1").waitForExistence(timeout: 10), "нет карточки вопроса")
+
+        XCTAssertTrue(el("askOption-3").isHittable, "третий вариант не виден, карточка слишком крупная (52528)")
+        shot("11-ask")
+        el("askOption-1").tap()
+        sleep(1)
+        shot("12-ask-picked")
+    }
+
+    func testNewChat() {
+        el("newChat").tap()
+        XCTAssertTrue(el("repoPicker").waitForExistence(timeout: 10), "нет выбора репо")
+        sleep(2)
+        shot("13-new-chat")
+        XCTAssertTrue(el("plusMenu").exists && el("plusMenu").isEnabled, "плюсик в новом чате не нажимается")
+        el("repoPicker").tap()
+        sleep(1)
+        shot("14-repo-menu")
+
+        XCTAssertTrue(app.buttons["site"].firstMatch.exists && app.buttons["app"].firstMatch.exists, "в меню нет репо site и app")
+        XCTAssertFalse(app.buttons["Список задач на неделю"].firstMatch.exists, "в меню рабочие места вместо репо (52519)")
+        let leads = app.buttons.matching(identifier: "app")
+        leads.element(boundBy: leads.count - 1).tap()
+        sleep(1)
+        let label = el("modelButton").label
+        XCTAssertTrue(label.range(of: #"^\S.* (Min|L|M|H|xH|Max|Ultra)$"#, options: .regularExpression) != nil, "подпись модели «\(label)» без силы (52527)")
+    }
+}

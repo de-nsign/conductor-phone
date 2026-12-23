@@ -1,0 +1,188 @@
+import json
+import os
+import sys
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import parse_qs, urlparse
+
+DONE = 'b0000000-0000-4000-8000-000000000001'
+LIVE = 'b0000000-0000-4000-8000-000000000002'
+ASK = 'a5c0ffee-0000-4000-8000-000000000001'
+TEXT = 'b0000000-0000-4000-8000-000000000006'
+NOW = time.strftime('%Y-%m-%dT%H:%M:%S.000Z', time.gmtime())
+
+def tab(sid, title, repo, ws, status='idle', **kw):
+    return {'id': sid, 'title': title, 'status': status, 'model': 'opus-5-5-1m', 'effort': kw.get('effort', 'high'),
+            'unread': 0, 'last_at': NOW, 'end_at': NOW, 'workspace_id': ws, 'branch': 'feature/' + ws[:6], 'repo': repo,
+            'agent': 'claude', 'phone': {'running': False, 'queued': 0}, 'fast': False, **kw.get('extra', {})}
+
+QUESTION = [{'id': 'q1', 'header': 'Формат', 'multi': False, 'other': True,
+             'question': 'В каком виде выгружать отчёт? Таблица удобнее для расчётов, а страница сразу открывается на '
+                         'телефоне и её проще переслать. От ответа зависит, что делаю дальше.',
+             'options': [{'label': 'Таблица', 'description': 'Одна строка на день, столбцы с итогами. Открывается в любой '
+                                                            'программе для таблиц, формулы сохраняются.'},
+                         {'label': 'Страница', 'description': 'Графики и короткий вывод сверху.'},
+                         {'label': 'Оба вида', 'description': 'Сначала таблица, потом страница из неё.'}]}]
+
+def turn(n, steps, end=True):
+    out = [{'k': 'user', 'text': f'Задача {n}: проверь раздел {n} и поправь, что найдёшь', 'ts': NOW, 'id': f'u{n}'}]
+    for i in range(steps):
+        t = f't{n}-{i}'
+        out.append({'k': 'thinking', 'text': f'Смотрю часть {i + 1}: сначала понять, как устроено сейчас, потом менять.', 'ts': NOW})
+        out.append({'k': 'tool', 'id': t, 'name': ('Bash', 'Read', 'Edit')[i % 3], 'label': f'Проверка части {i + 1}',
+                    'detail': f'cat docs/part-{i + 1}.md', 'ts': NOW})
+        out.append({'k': 'result', 'id': t, 'text': f'часть {i + 1}\nстрок: {40 + i}\nошибок нет', 'err': i == 4, 'ts': NOW})
+        if i % 4 == 3:
+            out.append({'k': 'text', 'text': f'Части до {i + 1} проверены, иду дальше.', 'ts': NOW})
+    if end:
+        out.append({'k': 'text', 'ts': NOW, 'text': f"""Раздел {n} проверен, всё сходится.
+
+- **Заголовки** стали короче, повторы убраны.
+- Ссылка на описание: [README](phone/README.md).
+- Проверка: `python3 check.py {n}`
+
+| Что | Было | Стало |
+|---|---|---|
+| Строк | {n * 40} | {n * 31} |
+| Ошибок | {n} | 0 |
+
+Дальше можно брать следующий раздел: он зависит только от этого, и ничего ждать не нужно."""})
+        out.append({'k': 'end', 'err': False, 'ts': NOW})
+    return out
+
+CHATS = {DONE: [x for n in range(1, 12) for x in turn(n, 6)], LIVE: turn(1, 30, end=False)}
+
+TABS = [
+    tab(LIVE, 'Проверка разделов: ход идёт', 'app', 'ws-live-0001', 'working', effort='xhigh'),
+    tab(DONE, 'Проверка разделов: всё готово', 'app', 'ws-done-0001', effort='medium'),
+    tab(ASK, 'Выгрузка отчёта', 'site', 'ws-ask-00001', 'working', extra={'question': QUESTION}),
+    tab('b0000000-0000-4000-8000-000000000003', 'Список задач на неделю', 'site', 'ws-orch-0001'),
+    tab('b0000000-0000-4000-8000-000000000004', 'Статьи для блога', 'site', 'ws-blog-0001', effort='low'),
+    tab('b0000000-0000-4000-8000-000000000005', 'Письмо поставщику', 'app', 'ws-acc-00001', effort='max'),
+    tab(TEXT, 'Выделение текста', 'app', 'ws-text-0001'),
+]
+TABS[0]['phone']['running'] = True
+LIMITS = {'name': 'phone', 'group': '', 'five': {'used': 34, 'reset': time.time() + 7200},
+          'week': {'used': 61, 'reset': time.time() + 86400 * 3}, 'accounts': []}
+ASK_ITEMS = [{'k': 'user', 'text': 'Сделай выгрузку отчёта за месяц', 'ts': NOW, 'id': 'u1'},
+             {'k': 'thinking', 'text': 'Нужно понять, в каком виде нужен отчёт.', 'ts': NOW},
+             {'k': 'tool', 'id': 't1', 'name': 'AskUserQuestion', 'label': 'Формат', 'detail': '', 'ts': NOW}]
+TEXT_ITEMS = [{'k': 'user', 'text': 'Покажи сообщение целиком', 'ts': NOW, 'id': 'u1'},
+              {'k': 'text', 'ts': NOW, 'text': '''Вот сообщение. Старт отдельно и **не зависит** от результата:
+
+---
+
+Первый абзац: порядок понятен, берём его в работу уже на этой неделе.
+
+По первому разделу предлагаю так:
+
+- старт: читаем раздел, собираем вопросы, правим текст, запускаем проверку
+- дальше по одному разделу
+  - вложенный пункт с `кодом`
+
+1. первый шаг
+10. десятый шаг подлиннее, чтобы строка перенеслась на следующую
+
+> Цитата в две строки: она тоже выделяется вместе со всем остальным текстом.
+
+```
+bash phone/ios/typecheck.sh
+```
+
+| Модель | Ошибки |
+|---|---|
+| Мак | 5,2 % |
+| iPhone | то же |
+
+## Заголовок
+
+Последний абзац: до него должен дотянуться ползунок.'''},
+              {'k': 'end', 'ts': NOW}]
+FILES = {'phone/README.md': '# Кондуктор с телефона\n\nВкладки Кондуктора на iPhone: список, переписка, отправка текстом, '
+         'голосом и с фото.\n\n- **Ссылки** нажимаются все.\n- Файл открывается экраном чтения.\n\n```\nbash phone/ios/build.sh\n```\n'}
+LOG = []
+
+def items_of(sid):
+    return ASK_ITEMS if sid == ASK else TEXT_ITEMS if sid == TEXT else CHATS.get(sid, CHATS[DONE])
+
+def page(items, turns, before=None):
+    hi = (before - 1) if before else len(items)
+    users = [i for i in range(hi) if items[i]['k'] == 'user']
+    start = users[-turns] if len(users) >= turns else 0
+    return start, hi
+
+class H(BaseHTTPRequestHandler):
+    def log_message(self, *a):
+        pass
+
+    def _json(self, obj, code=200):
+        body = json.dumps(obj, ensure_ascii=False).encode()
+        self.send_response(code)
+        self.send_header('Content-Type', 'application/json; charset=utf-8')
+        self.send_header('Content-Length', str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def do_GET(self):
+        u = urlparse(self.path)
+        q = {k: v[0] for k, v in parse_qs(u.query).items()}
+        parts = [p for p in u.path.split('/') if p]
+        LOG.append('GET ' + self.path)
+        if parts == ['api', 'tabs']:
+            return self._json({'tabs': TABS, 'ui': '', 'v': 'fixture', 'limits': LIMITS})
+        if parts == ['api', 'models']:
+            efforts = ['low', 'medium', 'high', 'xhigh', 'max', 'ultracode']
+            return self._json({'models': [{'id': 'f1', 'agent': 'claude', 'model': 'opus-5-5-1m', 'thinkingLevel': 'high'},
+                                          {'id': 'f2', 'agent': 'claude', 'model': 'fable-5-2', 'thinkingLevel': 'high'},
+                                          {'id': 'f3', 'agent': 'claude', 'model': 'sonnet-5-5-1m', 'thinkingLevel': 'medium'}],
+                               'efforts': {'opus-5-5-1m': efforts},
+                               'all': [{'agent': 'claude', 'model': 'opus-5-5-1m', 'label': 'Opus 5.5', 'efforts': efforts, 'fast': True},
+                                       {'agent': 'claude', 'model': 'fable-5-2', 'label': 'Fable 5.2', 'efforts': efforts, 'fast': True},
+                                       {'agent': 'claude', 'model': 'sonnet-5-5-1m', 'label': 'Sonnet 5.5', 'efforts': efforts[:5], 'fast': False}]})
+        if parts == ['api', 'repos']:
+            return self._json({'repos': [{'id': 'r-site', 'name': 'site'}, {'id': 'r-app', 'name': 'app'}]})
+        if parts == ['api', 'workspaces']:
+            return self._json({'workspaces': [{'id': t['workspace_id'], 'name': t['title'], 'branch': t['branch'],
+                                               'repo': t['repo'], 'model': t['model'], 'effort': t['effort']} for t in TABS]})
+        if parts == ['api', 'archive']:
+            return self._json({'chats': [], 'more': False})
+        if parts == ['api', 'log']:
+            return self._json({'log': LOG[-200:]})
+        if parts == ['api', 'file']:
+            path = q.get('path', '')
+            for k, v in FILES.items():
+                if path.endswith(k) or k.endswith(path):
+                    return self._json({'path': k, 'name': k.split('/')[-1], 'dir': os.path.dirname(k), 'text': v, 'md': True})
+            if path.endswith('.txt'):
+                return self._json({'path': path, 'name': path.split('/')[-1], 'dir': os.path.dirname(path), 'text': 'код: 123456\n'})
+            return self._json({'error': 'файла нет ни в папке чата, ни в master'}, 404)
+        if len(parts) == 4 and parts[1] == 'tabs' and parts[3] == 'messages':
+            items = items_of(parts[2])
+            turns = int(q.get('turns') or 0) or len(items)
+            if 'db' in q:
+                db = int(q['db'])
+                return self._json({'items': items[db:], 'queue': [], 'cursor': {'db': len(items), 'ph': 0}, 'more': False})
+            before = int(q['before']) if 'before' in q else None
+            start, hi = page(items, turns, before)
+            out = {'items': items[start:hi], 'first': {'db': start + 1, 'ts': items[start]['ts'] if items else ''},
+                   'more': start > 0}
+            if before is None:
+                out.update({'queue': [], 'cursor': {'db': len(items), 'ph': 0}})
+            return self._json(out)
+        return self._json({'error': 'not found'}, 404)
+
+    def do_POST(self):
+        n = int(self.headers.get('Content-Length') or 0)
+        body = self.rfile.read(n).decode(errors='replace')
+        if self.path == '/api/transcribe':
+            n = sum(x.startswith('POST /api/transcribe') for x in LOG)
+            LOG.append('POST /api/transcribe')
+            return self._json({'error': 'расшифровка не вышла'}, 500) if n == 0 else self._json({'text': 'Проверка голоса'})
+        LOG.append('POST ' + self.path + ' ' + body[:300])
+        if self.path == '/api/new':
+            return self._json({'ok': True, 'id': LIVE, 'workspace_id': 'ws-live-0001'})
+        return self._json({'ok': True})
+
+if __name__ == '__main__':
+    port = int(sys.argv[1]) if len(sys.argv) > 1 else 8790
+    ThreadingHTTPServer(('127.0.0.1', port), H).serve_forever()
