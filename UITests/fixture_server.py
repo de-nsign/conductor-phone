@@ -1,5 +1,6 @@
 import json
 import os
+import subprocess
 import sys
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -146,6 +147,9 @@ class H(BaseHTTPRequestHandler):
                                                'repo': t['repo'], 'model': t['model'], 'effort': t['effort']} for t in TABS]})
         if parts == ['api', 'archive']:
             return self._json({'chats': [], 'more': False})
+        if parts in (['look', 'light'], ['look', 'dark']):
+            r = subprocess.run(['xcrun', 'simctl', 'ui', 'booted', 'appearance', parts[1]], capture_output=True, text=True)
+            return self._json({'ok': r.returncode == 0, 'err': r.stderr[-200:]})
         if parts == ['api', 'log']:
             return self._json({'log': LOG[-200:]})
         if parts == ['api', 'file']:

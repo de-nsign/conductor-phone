@@ -45,7 +45,8 @@ jobs:
         include:
           - { part: done, tests: testDoneChat }
           - { part: text, tests: testWholeTextAndPlus testVoiceKept testList }
-          - { part: rest, tests: testLiveChat testLight testAsk testNewChat }
+          - { part: rest, tests: testLiveChat testAsk testNewChat }
+          - { part: look, tests: testLight }
     steps:
       - uses: actions/checkout@v4
         with: { persist-credentials: false }

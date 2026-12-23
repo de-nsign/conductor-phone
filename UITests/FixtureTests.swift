@@ -175,15 +175,44 @@ final class FixtureTests: XCTestCase {
         XCTAssertFalse(el("voiceRetry").exists, "отправленная запись осталась")
     }
 
+    func look(_ name: String) {
+        let done = expectation(description: name)
+        URLSession.shared.dataTask(with: URL(string: base + "/look/" + name)!) { d, _, _ in
+            XCTAssertTrue(String(data: d ?? Data(), encoding: .utf8)?.contains("\"ok\": true") == true, "тема не переключилась")
+            done.fulfill()
+        }.resume()
+        wait(for: [done], timeout: 30)
+        sleep(2)
+    }
+
+    func bright(_ x: Double, _ y: Double) -> Double {
+        let img = XCUIScreen.main.screenshot().image.cgImage!
+        var px = [UInt8](repeating: 0, count: 4)
+        let c = CGContext(data: &px, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4, space: CGColorSpaceCreateDeviceRGB(),
+                          bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+        let w = Double(img.width), h = Double(img.height)
+        c.draw(img, in: CGRect(x: -x * w, y: -(1 - y) * h, width: w, height: h))
+        return Double(Int(px[0]) + Int(px[1]) + Int(px[2])) / 765
+    }
+
     func testLight() {
-        XCUIDevice.shared.appearance = .light
-        defer { XCUIDevice.shared.appearance = .dark }
-        sleep(1); shot("20-list-light")
+        look("light")
+        shot("20-list-light")
         open("Проверка разделов: ход идёт"); shot("21-live-light"); back()
         open("Выгрузка отчёта"); shot("22-ask-light"); back()
         open("Выделение текста"); shot("23-text-light")
-        XCUIDevice.shared.appearance = .dark
-        sleep(2); shot("24-text-switched-dark")
+        XCTAssertGreaterThan(bright(0.01, 0.5), 0.8, "светлая: фон тёмный")
+        look("dark")
+        shot("24-text-switched-dark")
+        XCTAssertLessThan(bright(0.01, 0.5), 0.3, "тёмная на ходу: фон светлый")
+        XCTAssertLessThan(bright(0.7, 0.928), 0.45, "тёмная на ходу: поле ввода светлое")
+        back(); shot("25-list-switched-dark")
+        open("Проверка разделов: ход идёт"); shot("26-live-dark"); back()
+        open("Выделение текста")
+        look("light")
+        shot("27-text-switched-light")
+        XCTAssertGreaterThan(bright(0.01, 0.5), 0.8, "светлая на ходу: фон тёмный")
+        XCTAssertGreaterThan(bright(0.7, 0.928), 0.7, "светлая на ходу: поле ввода тёмное")
     }
 
     func testAsk() {
