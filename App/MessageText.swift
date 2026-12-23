@@ -125,7 +125,18 @@ struct MessageText: View {
     }
 
     final class TextField: UITextView {
-        override func copy(_ sender: Any?) { UIPasteboard.general.string = MessageText.plain(textStorage.attributedSubstring(from: selectedRange)) }
+        private var selected: String { MessageText.plain(textStorage.attributedSubstring(from: selectedRange)) }
+        override func copy(_ sender: Any?) { UIPasteboard.general.string = selected }
+
+        private static let uiTest = ProcessInfo.processInfo.arguments.contains("-uitest")
+        override var accessibilityLabel: String? {
+            get {
+                guard Self.uiTest, selectedRange.length > 0, let r = selectedTextRange else { return super.accessibilityLabel }
+                let c = convert(caretRect(for: r.end), to: nil)
+                return "\(Int(c.midX)) \(Int(c.maxY)) \(selected)"
+            }
+            set { super.accessibilityLabel = newValue }
+        }
     }
 
     static func plain(_ a: NSAttributedString) -> String {

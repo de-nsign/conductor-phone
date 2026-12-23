@@ -143,11 +143,19 @@ final class FixtureTests: XCTestCase {
         shot("15-text")
         let v = (app.textViews["message"].firstMatch.value as? String) ?? ""
         XCTAssertTrue(v.contains("Первый абзац") && v.contains("запускаем проверку") && v.contains("дотянуться ползунок"), "сообщение снова разбито на куски: \(v.prefix(80))")
-        app.textViews["message"].firstMatch.press(forDuration: 1.0)
+
+        let msg = app.textViews["message"].firstMatch, zero = app.coordinate(withNormalizedOffset: .zero)
+        let top = max(msg.frame.minY + 10, app.frame.height * 0.2)
+        zero.withOffset(CGVector(dx: msg.frame.minX + 40, dy: top)).press(forDuration: 1.0)
         sleep(1)
-        if app.buttons["Select All"].exists { app.buttons["Select All"].tap() } else { app.menuItems["Select All"].firstMatch.tap() }
+        let word = msg.label.split(separator: " ", maxSplits: 2).map(String.init)
+        guard word.count == 3, let x = Double(word[0]), let y = Double(word[1]) else { shot("16-text-selected"); return XCTFail("слово не выделилось: \(msg.label.prefix(60))") }
+        zero.withOffset(CGVector(dx: x, dy: y + 4)).press(forDuration: 0.3, thenDragTo: zero.withOffset(CGVector(dx: msg.frame.maxX - 6, dy: msg.frame.maxY - 6)),
+                                                         withVelocity: .slow, thenHoldForDuration: 0.5)
         sleep(1)
         shot("16-text-selected")
+        let got = msg.label
+        XCTAssertTrue(got.contains("десятый шаг") && got.contains("5,2 %") && got.contains("дотянуться ползунок"), "ползунок не дотянулся до конца: было «\(word[2])», стало «\(got.suffix(120))»")
         el("newHere").tap()
         XCTAssertTrue(el("repoPicker").waitForExistence(timeout: 5), "«+» не открыл новый чат")
         XCTAssertTrue(el("repoPicker").label.contains("app"), "в новом чате не то репо: \(el("repoPicker").label)")

@@ -9,7 +9,7 @@ concurrency:
   group: ios-${{ github.ref }}
   cancel-in-progress: true
 jobs:
-  ios:
+  device:
     runs-on: macos-26
     timeout-minutes: 45
     steps:
@@ -36,6 +36,26 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: failure()
         with: { name: build-log, path: build/device.log, retention-days: 7 }
+  sim:
+    runs-on: macos-26
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { part: done, tests: testDoneChat }
+          - { part: text, tests: testWholeTextAndPlus testVoiceKept testList }
+          - { part: rest, tests: testLiveChat testLight testAsk testNewChat }
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - name: Xcode и xcodegen
+        run: |
+          sudo xcode-select -s "$(ls -d /Applications/Xcode_26*.app | sort -V | tail -1)"
+          xcodebuild -version
+          brew install xcodegen >/dev/null
+          printf 'PHONE_HOSTS = \nPHONE_BUNDLE_ID = com.personal.ConductorPhone\n' > Local.xcconfig
+          xcodegen generate --quiet && mkdir -p build
       - name: Симулятор и сервер понарошку
         run: |
           python3 UITests/fixture_server.py 8790 > build/fixture.log 2>&1 &
@@ -51,12 +71,12 @@ jobs:
           TEST_RUNNER_SHOTS_DIR="$GITHUB_WORKSPACE/shots" TEST_RUNNER_PHONE_BASE=http://127.0.0.1:8790 \
           xcodebuild -project ConductorPhone.xcodeproj -scheme ConductorPhone -configuration Debug \
             -destination "platform=iOS Simulator,id=$SIM" -derivedDataPath build/dd -collect-test-diagnostics never \
-            -only-testing:ConductorPhoneUITests/FixtureTests test CODE_SIGNING_ALLOWED=NO \
+            $(printf -- '-only-testing:ConductorPhoneUITests/FixtureTests/%s ' ${{ matrix.tests }}) test CODE_SIGNING_ALLOWED=NO \
             2>&1 | tee build/test.log | grep -E "error:|XCTAssert|Test Case .*(passed|failed)|\*\* TEST" || true
           grep -q "\*\* TEST SUCCEEDED" build/test.log
       - uses: actions/upload-artifact@v4
         if: always()
-        with: { name: shots, path: shots, retention-days: 14 }
+        with: { name: 'shots-${{ matrix.part }}', path: shots, retention-days: 14 }
       - uses: actions/upload-artifact@v4
         if: always()
-        with: { name: test-log, path: 'build/*.log', retention-days: 7 }
+        with: { name: 'test-log-${{ matrix.part }}', path: 'build/*.log', retention-days: 7 }
