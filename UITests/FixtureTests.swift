@@ -194,6 +194,24 @@ final class FixtureTests: XCTestCase {
         XCTAssertFalse(el("mic").exists, "\(when): микрофон остался")
     }
 
+    func testWaiting() {
+        let row = el("tab-Статьи для блога")
+        XCTAssertTrue(row.waitForExistence(timeout: 20), "нет ждущей вкладки")
+        XCTAssertTrue(row.label.contains("Waiting"), "ждущая выглядит свободной: \(row.label)")
+        XCTAssertFalse(el("tab-Письмо поставщику").label.contains("Waiting"), "свободная выглядит ждущей")
+        shot("30-list-waiting")
+        open("Статьи для блога")
+        XCTAssertTrue(el("tasksBar").label.contains("2 background tasks running"), "в чате не видно ожидания: \(el("tasksBar").label)")
+        shot("31-chat-waiting")
+        el("tasksBar").tap()
+        XCTAssertTrue(app.staticTexts["Сборка сайта и проверка ссылок"].waitForExistence(timeout: 5), "не видно, чего ждёт")
+        sleep(1)
+        shot("32-chat-waiting-open")
+        back()
+        open("Письмо поставщику")
+        XCTAssertFalse(el("tasksBar").exists, "у свободной вкладки строка ожидания")
+    }
+
     func testVoiceRow() {
         _ = get("/voice/slow")
         defer { _ = get("/voice/fail") }

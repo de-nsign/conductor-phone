@@ -22,11 +22,17 @@ enum TabState: String { case working, ask, waiting, queued, error, idle
     }
 }
 
+struct BgTask: Equatable {
+    var type: String; var text: String; var since: String?
+    init(_ j: JSON) { type = j.s("type") ?? ""; text = j.s("text") ?? ""; since = j.s("since") }
+}
+
 struct Tab: Identifiable, Equatable, Hashable {
     var id: String; var title: String; var status: String; var model: String?; var effort: String?
     var unread: Bool; var lastAt: String?; var endAt: String?; var workspaceId: String; var branch: String?
     var repo: String; var agent: String; var question: [Question]?
     var running: Bool; var queued: Int; var archived: Bool; var fast: Bool
+    var tasks: [BgTask]
 
     init(_ j: JSON) {
         id = j.s("id") ?? ""; title = j.s("title") ?? "Untitled"; status = j.s("status") ?? "idle"
@@ -35,14 +41,14 @@ struct Tab: Identifiable, Equatable, Hashable {
         branch = j.s("branch"); repo = j.s("repo") ?? ""; agent = j.s("agent") ?? "claude"
         let qs = j.a("question").map(Question.init); question = qs.isEmpty ? nil : qs
         let p = j.o("phone") ?? [:]; running = p.b("running"); queued = p.i("queued") ?? 0
-        archived = j.b("archived"); fast = j.b("fast")
+        archived = j.b("archived"); fast = j.b("fast"); tasks = j.a("tasks").map(BgTask.init)
     }
 
     static func == (a: Tab, b: Tab) -> Bool {
         a.id == b.id && a.title == b.title && a.status == b.status && a.model == b.model && a.effort == b.effort
             && a.unread == b.unread && a.lastAt == b.lastAt && a.endAt == b.endAt && a.workspaceId == b.workspaceId
             && a.branch == b.branch && a.repo == b.repo && a.question == b.question && a.running == b.running
-            && a.queued == b.queued && a.fast == b.fast
+            && a.queued == b.queued && a.fast == b.fast && a.tasks == b.tasks
     }
     func hash(into h: inout Hasher) { h.combine(id) }
 
@@ -113,6 +119,12 @@ enum Fmt {
         guard let s, !s.isEmpty else { return nil }
         if let d = iso.date(from: s) ?? iso2.date(from: s) { return d }
         return iso2.date(from: s.replacingOccurrences(of: " ", with: "T") + (s.hasSuffix("Z") ? "" : "Z"))
+    }
+
+    static func ran(_ s: String?, now: Date = .now) -> String {
+        guard let d = date(s) else { return "" }
+        let t = max(0, Int(now.timeIntervalSince(d)))
+        return t < 60 ? "\(t)s" : "\(t / 60)m, \(t % 60)s"
     }
 
     static func ago(_ s: String?, now: Date = .now) -> String {

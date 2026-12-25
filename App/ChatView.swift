@@ -23,6 +23,7 @@ struct ChatView: View {
                             Text("Сообщения уйдут мимо окна Кондуктора: \(model.uiWarn)").font(.ui(12)).foregroundStyle(Theme.yellow)
                         }
                         if live.question != nil, !(model.asks[sid]?.sent ?? false) { AskCard(tab: live) }
+                        if !live.tasks.isEmpty { TasksBar(tasks: live.tasks) }
                         Composer(draftKey: sid, wsId: live.workspaceId, placeholder: live.question != nil ? "Или напиши сообщение" : "Ask to make changes",
                                  modelLabel: model.modelLabel(live.model, live.effort, live.agent), modelIcon: live.agent == "claude", canStop: live.canStop,
                                  onModel: { showModels = true },
@@ -734,6 +735,56 @@ struct NewChatView: View {
                 model.addDraft("new", typed)
                 model.alert = "Не создалась вкладка: \(error.localizedDescription)"
             }
+        }
+    }
+}
+
+struct TasksBar: View {
+    var tasks: [BgTask]
+    @State private var open = false
+
+    var body: some View {
+        TimelineView(.periodic(from: .now, by: 1)) { c in
+            VStack(alignment: .leading, spacing: 0) {
+                Button { open.toggle() } label: {
+                    HStack(spacing: 8) {
+                        WaitingDots()
+                        Text(tasks.count == 1 ? "1 background task running" : "\(tasks.count) background tasks running").lineLimit(1)
+                        Spacer(minLength: 8)
+                        Text(Fmt.ran(tasks.compactMap(\.since).min(), now: c.date)).monospacedDigit()
+                        Image(systemName: "chevron.right").font(.system(size: 11, weight: .semibold)).rotationEffect(.degrees(open ? 90 : 0))
+                    }
+                    .frame(height: 36).contentShape(Rectangle())
+                }
+                .buttonStyle(.plain).accessibilityIdentifier("tasksBar")
+                if open {
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 10) {
+                            ForEach(Array(tasks.enumerated()), id: \.offset) { _, t in
+                                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                                    Image(systemName: icon(t.type)).font(.system(size: 11)).frame(width: 14)
+                                    Text(t.text).lineLimit(2).foregroundStyle(Theme.body)
+                                    Spacer(minLength: 8)
+                                    Text(Fmt.ran(t.since, now: c.date)).monospacedDigit()
+                                }
+                            }
+                        }
+                        .padding(.bottom, 12)
+                    }
+                    .frame(maxHeight: 190).fixedSize(horizontal: false, vertical: true)
+                    .accessibilityIdentifier("tasksList")
+                }
+            }
+        }
+        .font(.ui(13)).foregroundStyle(Theme.dim).padding(.horizontal, 14)
+        .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .padding(.horizontal, 4)
+        .animation(.snappy(duration: 0.2), value: open)
+    }
+
+    private func icon(_ type: String) -> String {
+        switch type {
+        case "subagent": "person"; case "local_bash", "shell": "terminal"; case "scheduled": "clock"; default: "play"
         }
     }
 }

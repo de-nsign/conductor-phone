@@ -58,7 +58,9 @@ TABS = [
     tab(DONE, 'Проверка разделов: всё готово', 'app', 'ws-done-0001', effort='medium'),
     tab(ASK, 'Выгрузка отчёта', 'site', 'ws-ask-00001', 'working', extra={'question': QUESTION}),
     tab('b0000000-0000-4000-8000-000000000003', 'Список задач на неделю', 'site', 'ws-orch-0001'),
-    tab('b0000000-0000-4000-8000-000000000004', 'Статьи для блога', 'site', 'ws-blog-0001', effort='low'),
+    tab('b0000000-0000-4000-8000-000000000004', 'Статьи для блога', 'site', 'ws-blog-0001', 'waiting', effort='low', extra={'tasks': [
+        {'type': 'local_bash', 'text': 'Сборка сайта и проверка ссылок', 'since': NOW},
+        {'type': 'subagent', 'text': 'Вычитка статей', 'since': NOW}]}),
     tab('b0000000-0000-4000-8000-000000000005', 'Письмо поставщику', 'app', 'ws-acc-00001', effort='max'),
     tab(TEXT, 'Выделение текста', 'app', 'ws-text-0001'),
 ]

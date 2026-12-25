@@ -46,7 +46,7 @@ jobs:
       max-parallel: 2
       matrix:
         include:
-          - { part: voice, tests: testVoiceKept testVoiceRow }
+          - { part: voice, tests: testVoiceKept testVoiceRow testWaiting }
           - { part: done, tests: testDoneChat }
           - { part: text, tests: testWholeTextAndPlus testList testNewCreates }
           - { part: rest, tests: testLiveChat testAsk testNewChat }
