@@ -175,6 +175,12 @@ final class ChatModel {
         setQueue(r)
     }
 
+    func refresh() async {
+        guard loaded else { await load(); return }
+        for _ in 0..<250 where polling || loading { try? await Task.sleep(for: .milliseconds(40)) }
+        await poll()
+    }
+
     func loadEarlier() async {
         guard let app, more, !loadingEarlier, loaded else { return }
         loadingEarlier = true; defer { loadingEarlier = false }

@@ -136,9 +136,11 @@ struct FeedView: View {
 
     final class Box {
         var g = Geo()
+        var touching = false
         weak var sv: UIScrollView?
     }
     @State private var box = Box()
+    @State private var pull = Pull()
     @State private var diag = ""
     private var g: Geo { box.g }
     @State private var stick = true
@@ -149,6 +151,7 @@ struct FeedView: View {
         var visibleTop: CGFloat { y + top }
         var visibleBottom: CGFloat { y + top + h }
         var atBottom: Bool { visibleBottom >= content - 40 }
+        var over: CGFloat { y + top - max(0, content - h) }
     }
 
     private func toBottom() {
@@ -157,11 +160,32 @@ struct FeedView: View {
         sv.setContentOffset(CGPoint(x: sv.contentOffset.x, y: max(-inset.top, sv.contentSize.height - sv.bounds.height + inset.bottom)), animated: true)
     }
 
+    private func pulling() {
+        guard box.touching, !pull.busy, !pull.armed, chat.loaded else { return }
+        let p = min(1, max(0, (g.over / Pull.go * 20).rounded(.down) / 20))
+        if p != pull.progress { pull.progress = p }
+        if p >= 1 { pull.armed = true }
+    }
+    private func released() {
+        guard pull.armed else { pull.progress = 0; return }
+        pull.armed = false; pull.busy = true; pull.count += 1
+        stick = true
+        Task {
+            let t0 = Date.now
+            try? await Task.sleep(for: .milliseconds(300))
+            await chat.refresh(); await model.loadTabs()
+            let rest = (model.uiTest ? 4 : 0.8) - Date.now.timeIntervalSince(t0)
+            if rest > 0 { try? await Task.sleep(for: .seconds(rest)) }
+            pull.busy = false; pull.progress = 0
+            update()
+        }
+    }
+
     private func earlier() { if nearTop, chat.more, !chat.loadingEarlier { Task { await chat.loadEarlier() } } }
 
     private func update() {
         if model.uiTest {
-            diag = "y=\(Int(g.y)) h=\(Int(g.h)) content=\(Int(g.content)) top=\(Int(g.top)) stick=\(stick) atBottom=\(g.atBottom)"
+            diag = "y=\(Int(g.y)) h=\(Int(g.h)) content=\(Int(g.content)) top=\(Int(g.top)) stick=\(stick) atBottom=\(g.atBottom) pulls=\(pull.count)"
         }
         if g.atBottom != atBottom { atBottom = g.atBottom }
         let near = g.content > 0 && g.visibleTop < 700
@@ -216,10 +240,14 @@ struct FeedView: View {
         } action: { old, n in
             box.g = n
             update()
+            pulling()
             if n.h != old.h, stick { proxy.scrollTo("bottom", anchor: .bottom) }
         }
 
         .onScrollPhaseChange { old, p in
+            let was = box.touching
+            box.touching = p == .interacting
+            if was, !box.touching { released() }
             if p == .interacting { stick = false } else if p == .idle, old == .interacting || old == .decelerating { stick = g.atBottom }
         }
 
@@ -244,7 +272,8 @@ struct FeedView: View {
 
         .defaultScrollAnchor(stick || chat.loadingEarlier ? .bottom : .top, for: .sizeChanges)
         .scrollDismissesKeyboard(.interactively)
-        .refreshable { await chat.load(force: true); await model.loadTabs() }
+        .overlay(alignment: .bottom) { PullBadge(pull: pull) }
+        .sensoryFeedback(.impact(weight: .light), trigger: pull.armed) { _, on in on }
         .overlay(alignment: .topLeading) {
             if model.uiTest {
                 Color.clear.frame(width: 1, height: 1).accessibilityElement()
@@ -253,6 +282,36 @@ struct FeedView: View {
             }
         }
         }
+    }
+}
+
+@MainActor @Observable
+final class Pull {
+    static let go: CGFloat = 70
+    var progress: CGFloat = 0
+    var armed = false
+    var busy = false
+    @ObservationIgnored var count = 0
+}
+
+struct PullBadge: View {
+    var pull: Pull
+    var body: some View {
+        let on = pull.busy || pull.progress > 0.15
+        ZStack {
+            if pull.busy { ProgressView().controlSize(.small) }
+            else {
+                Circle().trim(from: 0, to: pull.progress).stroke(Theme.dim, style: StrokeStyle(lineWidth: 2.5, lineCap: .round))
+                    .rotationEffect(.degrees(-90)).frame(width: 18, height: 18)
+            }
+        }
+        .frame(width: 36, height: 36)
+        .glassEffect(.regular, in: .circle)
+        .opacity(on ? 1 : 0).scaleEffect(on ? 1 : 0.7)
+        .padding(.bottom, 10)
+        .animation(.snappy(duration: 0.2), value: on)
+        .allowsHitTesting(false)
+        .accessibilityElement().accessibilityLabel("Обновляю чат").accessibilityIdentifier("pullBadge").accessibilityHidden(!pull.busy)
     }
 }
 

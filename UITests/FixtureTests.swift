@@ -259,6 +259,31 @@ final class FixtureTests: XCTestCase {
         shot("49-thinking-live")
     }
 
+    func testPullUp() {
+        open("Проверка разделов: всё готово")
+        func drag(_ from: Double, _ to: Double) {
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.97, dy: from))
+                .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.97, dy: to)), withVelocity: .slow, thenHoldForDuration: 0.3)
+        }
+        XCTAssertTrue(feed().contains("pulls=0") && feed().contains("atBottom=true"), "чат открылся не внизу: \(feed())")
+        func y() -> String { feed().split(separator: " ").first.map(String.init) ?? "" }
+        let y0 = y()
+        drag(0.6, 0.52); sleep(1)
+        XCTAssertFalse(el("pullBadge").exists, "обновилось от короткого движения")
+        drag(0.65, 0.2)
+        XCTAssertTrue(el("pullBadge").waitForExistence(timeout: 3), "кружка нет: \(feed())")
+        shot("50-pull-refreshing")
+        XCTAssertLessThan(el("pullBadge").frame.maxY, el("composerField").frame.minY, "кружок не над полем ввода")
+        XCTAssertTrue(gone("pullBadge", 15), "кружок не пропал")
+        sleep(1)
+        XCTAssertTrue(feed().contains("pulls=1"), "обновлений не одно: \(feed())")
+        XCTAssertEqual(y(), y0, "лента сдвинулась")
+        XCTAssertFalse(el("toBottom").exists, "после обновления видна стрелка вниз")
+        shot("51-pull-done")
+        drag(0.3, 0.7); drag(0.7, 0.4); sleep(1)
+        XCTAssertTrue(feed().contains("pulls=1"), "обновилось не из самого низа: \(feed())")
+    }
+
     func testModelSheet() {
         open("Проверка разделов: всё готово")
         el("composerField").tap()
