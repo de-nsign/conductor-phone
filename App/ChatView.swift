@@ -347,6 +347,8 @@ struct EntryView: View {
             VStack(alignment: .leading, spacing: 8) {
                 if !e.detail.isEmpty { RichText(text: AttributedString(e.detail), size: 12.5, color: Theme.body, mono: true, lineSpacing: 2) }
                 if let r = e.result { RichText(text: AttributedString(r), size: 12.5, color: Theme.dim, mono: true, lineSpacing: 2) }
+
+                ForEach(Array(e.images.enumerated()), id: \.offset) { _, src in FeedImage(src: src, alt: e.name == "Read" ? e.label : "", width: 800) }
             }
         }
     }

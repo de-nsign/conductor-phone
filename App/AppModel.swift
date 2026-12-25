@@ -33,6 +33,8 @@ final class AppModel {
     var workspaces: [Workspace] = []
     var limits: Limits?
     var uiWarn = ""
+    var update: AppUpdate?
+    var updating = false
     var linkError: String?
     var closing: Set<String> = []
     var path: [Route] = []
@@ -183,6 +185,8 @@ final class AppModel {
             if warn != uiWarn { uiWarn = warn }
             let l = Limits(r.o("limits"))
             if l != limits { limits = l }
+            let u = AppUpdate(r.o("app"))
+            if u != update { update = u; updating = false }
             fails = 0; loaded = true
             if !askedModels { askedModels = true; Task { await loadModels() } }
             if linkError != nil { linkError = nil }
@@ -202,6 +206,14 @@ final class AppModel {
         } catch is CancellationError {} catch {
             fails += 1
             if fails >= 3 { linkError = "Нет связи с Маком"; if fails % 5 == 0 { api.base = nil } }
+        }
+    }
+
+    func install() {
+        guard let u = update else { return }
+        updating = true
+        UIApplication.shared.open(u.url) { ok in
+            if !ok { self.updating = false; self.alert = "Установка не открылась" }
         }
     }
 

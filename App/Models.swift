@@ -64,6 +64,14 @@ struct Tab: Identifiable, Equatable, Hashable {
     var canStop: Bool { running || queued > 0 || status == "working" }
 }
 
+struct AppUpdate: Equatable {
+    var build: Int; var url: URL
+    init?(_ j: JSON?) {
+        guard let j, let b = j.i("build"), b > API.build, let u = URL(string: j.s("url") ?? "") else { return nil }
+        build = b; url = u
+    }
+}
+
 struct Repo: Identifiable, Equatable, Hashable {
     var id: String; var name: String
     init(_ j: JSON) { id = j.s("id") ?? ""; name = j.s("name") ?? "" }

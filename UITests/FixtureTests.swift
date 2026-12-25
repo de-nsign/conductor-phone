@@ -212,6 +212,47 @@ final class FixtureTests: XCTestCase {
         XCTAssertFalse(el("tasksBar").exists, "у свободной вкладки строка ожидания")
     }
 
+    func testPictures() {
+        open("Картинки агента")
+        shot("40-pictures-closed")
+        XCTAssertFalse(get("/api/log").contains("/api/shot"), "картинка загрузилась, пока блок свёрнут")
+        app.buttons.matching(NSPredicate(format: "label CONTAINS 'chart.png'")).firstMatch.tap()
+        let pic = el("feedImage")
+        XCTAssertTrue(pic.waitForExistence(timeout: 10), "картинки нет в раскрытом блоке")
+        XCTAssertGreaterThan(pic.frame.width, 200, "картинка слишком мелкая")
+        sleep(1)
+        shot("41-pictures-open")
+        app.buttons.matching(NSPredicate(format: "label CONTAINS 'closed.png'")).firstMatch.tap()
+        XCTAssertTrue(app.staticTexts["Картинка не открылась: closed.png"].waitForExistence(timeout: 10), "о закрытой картинке не сказано")
+        shot("42-pictures-refused")
+        XCTAssertFalse(shots3().contains { !$0.contains("&w=") }, "в ленту пришла полная картинка")
+        pic.tap()
+        XCTAssertTrue(app.buttons["Закрыть"].waitForExistence(timeout: 5), "просмотр не открылся")
+        sleep(2)
+        shot("43-pictures-full")
+        XCTAssertTrue(shots3().contains { !$0.contains("&w=") }, "на весь экран открылась не полная картинка")
+        app.buttons["Закрыть"].tap()
+        XCTAssertTrue(app.buttons["Закрыть"].waitForNonExistence(timeout: 5), "просмотр не закрылся")
+        XCTAssertTrue(el("chatTitle").exists, "после просмотра не чат")
+    }
+    func shots3() -> [String] {
+        let log = (try? JSONSerialization.jsonObject(with: Data(get("/api/log").utf8))) as? [String: Any]
+        return ((log?["log"] as? [String]) ?? []).filter { $0.contains("/api/shot") && $0.contains("pos=3") }
+    }
+
+    func testUpdate() {
+        XCTAssertFalse(el("appUpdate").exists, "свежая сборка просит обновиться")
+        shot("44-list-fresh")
+        _ = get("/build/999")
+        defer { _ = get("/build/0") }
+        XCTAssertTrue(el("appUpdate").waitForExistence(timeout: 15), "старая сборка не предлагает обновиться")
+        XCTAssertTrue(app.staticTexts["Есть новая сборка 999"].exists, "не видно, какая сборка")
+        shot("45-list-update")
+        XCTAssertTrue(get("/api/log").range(of: #"/api/tabs build=\d+"#, options: .regularExpression) != nil, "номер сборки не ушёл на Мак")
+        _ = get("/build/1")
+        XCTAssertTrue(gone("appUpdate", 15), "строка осталась у той же сборки")
+    }
+
     func testVoiceRow() {
         _ = get("/voice/slow")
         defer { _ = get("/voice/fail") }

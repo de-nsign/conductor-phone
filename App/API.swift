@@ -22,6 +22,8 @@ struct APIError: LocalizedError {
 final class API: @unchecked Sendable {
     static let getTimeout: TimeInterval = 20, postTimeout: TimeInterval = 45, blobTimeout: TimeInterval = 300
 
+    static let build = Int(Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "") ?? 0
+
     private let lock = NSLock()
     private var _base: URL?
     var base: URL? {
@@ -98,6 +100,7 @@ final class API: @unchecked Sendable {
         }
         var r = URLRequest(url: u, timeoutInterval: timeout)
         r.setValue(origin(b), forHTTPHeaderField: "Origin")
+        r.setValue(String(API.build), forHTTPHeaderField: "X-App-Build")
         r.cachePolicy = .reloadIgnoringLocalCacheData
         return r
     }

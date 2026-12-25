@@ -14,6 +14,7 @@ final class Entry: Identifiable {
     var add: Int?
     var del: Int?
     var result: String?
+    var images: [String] = []
     var failed = false
     var done = false
     var files: [String] = []
@@ -220,7 +221,7 @@ final class ChatModel {
                 if let tid = it.s("id") { tools[tid] = e }
                 out.append(e)
             case "result":
-                if let tid = it.s("id"), let t = tools[tid] { t.done = true; t.failed = it.b("err"); if !text.isEmpty { t.result = text } }
+                if let tid = it.s("id"), let t = tools[tid] { t.done = true; t.failed = it.b("err"); if !text.isEmpty { t.result = text }; t.images = it.strings("images") }
             case "end": out.append(Entry(id: id(), kind: .end, text: "", ts: ts))
             case "error": out.append(Entry(id: id(), kind: .error, text: text, ts: ts))
             case "started": if let mid = it.s("id"), let u = users[mid] { u.pending = false; u.note = "с телефона" }

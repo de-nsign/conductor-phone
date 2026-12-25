@@ -27,6 +27,17 @@ struct WorkspacesView: View {
     var body: some View {
         let repos = repos
         List {
+            if let u = model.update {
+                HStack(spacing: 12) {
+                    Text(model.updating ? "Нажми «Установить» и сверни приложение" : "Есть новая сборка \(String(u.build))")
+                        .font(.ui(15)).foregroundStyle(Theme.dim).lineLimit(1).minimumScaleFactor(0.8)
+                    Spacer(minLength: 0)
+                    Button("Обновить") { model.install() }
+                        .font(.ui(15, .medium)).foregroundStyle(Theme.link).buttonStyle(.plain)
+                        .accessibilityIdentifier("appUpdate")
+                }
+                .padding(.vertical, 8).plainRow()
+            }
             if !model.uiWarn.isEmpty {
                 Text("Сообщения уйдут мимо окна Кондуктора: \(model.uiWarn)")
                     .font(.ui(13)).foregroundStyle(Theme.yellow).plainRow()

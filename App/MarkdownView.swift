@@ -78,7 +78,8 @@ enum ImageStore {
             guard let u = Markdown.webURL(src) else { return nil }
             data = try? await URLSession.shared.data(from: u).0
         } else {
-            data = try? await api.data("/api/image?path=\(q(src))" + (width.map { "&w=\($0)" } ?? ""))
+            let path = src.hasPrefix("/api/") ? src : "/api/image?path=\(q(src))"
+            data = try? await api.data(path + (width.map { "&w=\($0)" } ?? ""))
         }
         guard let data, let img = UIImage(data: data) else { return nil }
         cache.setObject(img, forKey: key)
@@ -90,6 +91,7 @@ struct FeedImage: View {
     @Environment(AppModel.self) private var model
     var src: String
     var alt: String
+    var width = 1200
     @State private var image: UIImage?
     @State private var failed = false
 
@@ -108,6 +110,7 @@ struct FeedImage: View {
                 }
                 .buttonStyle(.plain)
                 .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                .accessibilityLabel(alt.isEmpty ? "Картинка" : alt).accessibilityIdentifier("feedImage")
             } else if failed {
                 Text("Картинка не открылась" + (alt.isEmpty ? "" : ": \(alt)")).font(.ui(14)).foregroundStyle(Theme.dim)
             } else {
@@ -116,8 +119,7 @@ struct FeedImage: View {
             }
         }
         .task(id: src) {
-            let w = 1200
-            image = await ImageStore.load(model.api, src: src, width: w)
+            image = await ImageStore.load(model.api, src: src, width: width)
             failed = image == nil
         }
     }
@@ -133,7 +135,7 @@ struct ImageViewer: View {
     var body: some View {
         ZStack(alignment: .topTrailing) {
             Color.black.opacity(0.94).ignoresSafeArea()
-            if let image { ZoomView(image: image, onClose: { dismiss() }).ignoresSafeArea() }
+            if let image { ZoomView(image: image, onClose: { dismiss() }).ignoresSafeArea().accessibilityIdentifier("fullImage") }
             else { Text(note).font(.ui(15)).foregroundStyle(Theme.dim).frame(maxWidth: .infinity, maxHeight: .infinity) }
             GlassCircle(icon: "xmark") { dismiss() }.padding(.trailing, 16).padding(.top, 8)
                 .accessibilityLabel("Закрыть")

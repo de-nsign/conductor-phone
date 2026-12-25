@@ -1,8 +1,10 @@
 import json
 import os
+import struct
 import subprocess
 import sys
 import time
+import zlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
@@ -10,6 +12,7 @@ DONE = 'b0000000-0000-4000-8000-000000000001'
 LIVE = 'b0000000-0000-4000-8000-000000000002'
 ASK = 'a5c0ffee-0000-4000-8000-000000000001'
 TEXT = 'b0000000-0000-4000-8000-000000000006'
+PICS = 'b0000000-0000-4000-8000-000000000007'
 NOW = time.strftime('%Y-%m-%dT%H:%M:%S.000Z', time.gmtime())
 
 def tab(sid, title, repo, ws, status='idle', **kw):
@@ -63,6 +66,7 @@ TABS = [
         {'type': 'subagent', 'text': 'Вычитка статей', 'since': NOW}]}),
     tab('b0000000-0000-4000-8000-000000000005', 'Письмо поставщику', 'app', 'ws-acc-00001', effort='max'),
     tab(TEXT, 'Выделение текста', 'app', 'ws-text-0001'),
+    tab(PICS, 'Картинки агента', 'app', 'ws-pics-0001'),
 ]
 TABS[0]['phone']['running'] = True
 LIMITS = {'name': 'phone', 'group': '', 'five': {'used': 34, 'reset': time.time() + 7200},
@@ -101,14 +105,29 @@ bash phone/ios/typecheck.sh
 
 Последний абзац: до него должен дотянуться ползунок.'''},
               {'k': 'end', 'ts': NOW}]
+SHOT = '/api/shot?sid=' + PICS + '&pos='
+PIC_ITEMS = [{'k': 'user', 'text': 'Посмотри картинки', 'ts': NOW, 'id': 'u1'},
+             {'k': 'tool', 'id': 'p1', 'name': 'Read', 'label': 'chart.png', 'detail': '/work/shots/chart.png', 'ts': NOW},
+             {'k': 'result', 'id': 'p1', 'text': '', 'err': False, 'ts': NOW, 'images': [SHOT + '3&n=0']},
+             {'k': 'tool', 'id': 'p2', 'name': 'Read', 'label': 'closed.png', 'detail': '/work/closed.png', 'ts': NOW},
+             {'k': 'result', 'id': 'p2', 'text': '', 'err': False, 'ts': NOW, 'images': [SHOT + '404&n=0']},
+             {'k': 'text', 'text': 'Обе картинки посмотрел.', 'ts': NOW}, {'k': 'end', 'err': False, 'ts': NOW}]
+
+def picture(w, h):
+    row = lambda y: b'\0' + b''.join(b'\x45\x92\xe5' if (x * 8 // w) % 2 and y > h - (x * 8 // w + 1) * h // 9 else b'\xf5\xe9\xc8' for x in range(w))
+    part = lambda k, d: struct.pack('>I', len(d)) + k + d + struct.pack('>I', zlib.crc32(k + d))
+    return (b'\x89PNG\r\n\x1a\n' + part(b'IHDR', struct.pack('>IIBBBBB', w, h, 8, 2, 0, 0, 0))
+            + part(b'IDAT', zlib.compress(b''.join(row(y) for y in range(h)))) + part(b'IEND', b''))
+
 FILES = {'phone/README.md': '# Кондуктор с телефона\n\nВкладки Кондуктора на iPhone: список, переписка, отправка текстом, '
          'голосом и с фото.\n\n- **Ссылки** нажимаются все.\n- Файл открывается экраном чтения.\n\n```\nbash phone/ios/build.sh\n```\n'}
 LOG = []
 NEW = {'at': 0, 'asked': 0}
 VOICE = {'slow': False}
+APP = {'build': 0}
 
 def items_of(sid):
-    return ASK_ITEMS if sid == ASK else TEXT_ITEMS if sid == TEXT else CHATS.get(sid, CHATS[DONE])
+    return ASK_ITEMS if sid == ASK else TEXT_ITEMS if sid == TEXT else PIC_ITEMS if sid == PICS else CHATS.get(sid, CHATS[DONE])
 
 def page(items, turns, before=None):
     hi = (before - 1) if before else len(items)
@@ -132,9 +151,10 @@ class H(BaseHTTPRequestHandler):
         u = urlparse(self.path)
         q = {k: v[0] for k, v in parse_qs(u.query).items()}
         parts = [p for p in u.path.split('/') if p]
-        LOG.append('GET ' + self.path)
+        LOG.append('GET ' + self.path + ' build=' + (self.headers.get('X-App-Build') or ''))
         if parts == ['api', 'tabs']:
-            return self._json({'tabs': TABS, 'ui': '', 'v': 'fixture', 'limits': LIMITS})
+            return self._json({'tabs': TABS, 'ui': '', 'v': 'fixture', 'limits': LIMITS,
+                               'app': {'build': APP['build'], 'url': 'http://127.0.0.1/none'}})
         if parts == ['api', 'models']:
             efforts = ['low', 'medium', 'high', 'xhigh', 'max', 'ultracode']
             return self._json({'models': [{'id': 'f1', 'agent': 'claude', 'model': 'opus-5-5-1m', 'thinkingLevel': 'high'},
@@ -166,6 +186,18 @@ class H(BaseHTTPRequestHandler):
         if parts in (['voice', 'slow'], ['voice', 'fail']):
             VOICE['slow'] = parts[1] == 'slow'
             return self._json({'ok': True})
+        if len(parts) == 2 and parts[0] == 'build':
+            APP['build'] = int(parts[1])
+            return self._json({'ok': True})
+        if parts == ['api', 'shot'] and q.get('pos') == '3':
+            w = int(q.get('w') or 1600)
+            body = picture(w, w * 5 // 8)
+            self.send_response(200)
+            self.send_header('Content-Type', 'image/png')
+            self.send_header('Content-Length', str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+            return None
         if parts == ['api', 'log']:
             return self._json({'log': LOG[-200:]})
         if parts == ['api', 'file']:
