@@ -150,14 +150,14 @@ struct Composer: View {
                     .buttonStyle(.plain)
                     .accessibilityIdentifier("modelButton")
                     if canStop && transcribing && !hasText { stopButton }
-                    micButton
                     if canStop && hasText {
-                        Button { if !justPaused { send("queue") } } label: {
+                        Button { send("queue") } label: {
                             ZStack { circle(Theme.ink(0.14)); Image(systemName: "text.line.last.and.arrowtriangle.forward").font(.system(size: 15, weight: .semibold)).foregroundStyle(Theme.text) }
                         }
                         .buttonStyle(.plain).disabled(!canSend)
                         .accessibilityLabel("В очередь").accessibilityIdentifier("queueButton")
                     }
+                    micButton
                     if canStop && !hasText && !transcribing { stopButton } else {
                         Button { send("steer") } label: {
                             ZStack { circle(canSend ? Theme.solid : Theme.solidOff); Image(systemName: "arrow.up").font(.system(size: 16, weight: .semibold)).foregroundStyle(canSend ? Theme.onSolid : Theme.onSolidOff) }
