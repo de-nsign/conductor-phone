@@ -240,6 +240,25 @@ final class FixtureTests: XCTestCase {
         return ((log?["log"] as? [String]) ?? []).filter { $0.contains("/api/shot") && $0.contains("pos=3") }
     }
 
+    func testThinking() {
+        open("Выгрузка отчёта")
+        let row = el("thinking"), words = NSPredicate(format: "value CONTAINS 'в каком виде нужен'")
+        XCTAssertTrue(row.waitForExistence(timeout: 10), "нет строки Thinking")
+        XCTAssertFalse(app.textViews.containing(words).firstMatch.exists || app.textViews.matching(words).firstMatch.exists, "текст размышления показан сразу")
+        XCTAssertEqual(row.frame.minX, el("step").frame.minX, accuracy: 1, "отступ не как у соседнего шага")
+        XCTAssertEqual(row.frame.height, el("step").frame.height, accuracy: 3, "высота не как у соседнего шага")
+        shot("47-thinking-closed")
+        row.tap()
+        XCTAssertTrue(app.textViews.matching(words).firstMatch.waitForExistence(timeout: 5), "по нажатию текст не открылся")
+        sleep(1)
+        shot("48-thinking-open")
+        row.tap()
+        XCTAssertTrue(app.textViews.matching(words).firstMatch.waitForNonExistence(timeout: 5), "второе нажатие не свернуло")
+        back()
+        open("Проверка разделов: ход идёт")
+        shot("49-thinking-live")
+    }
+
     func testModelSheet() {
         open("Проверка разделов: всё готово")
         el("composerField").tap()

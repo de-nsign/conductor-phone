@@ -51,7 +51,7 @@ jobs:
           - { part: text, tests: testWholeTextAndPlus testList testNewCreates }
           - { part: rest, tests: testLiveChat testAsk testNewChat }
           - { part: look, tests: testLight }
-          - { part: pics, tests: testPictures testUpdate testModelSheet }
+          - { part: pics, tests: testPictures testUpdate testModelSheet testThinking }
     steps:
       - uses: actions/checkout@v4
         with: { persist-credentials: false }

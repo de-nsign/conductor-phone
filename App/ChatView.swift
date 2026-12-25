@@ -318,14 +318,9 @@ struct EntryView: View {
             Bubble(text: Markdown.inline(e.text, plain: true), files: e.files, paths: e.paths, note: e.note, pending: e.pending, cancelled: e.cancelled)
         case .text: MarkdownView(blocks: e.blocks)
         case .thinking:
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Image("Brain").renderingMode(.template).resizable().frame(width: 15, height: 15).foregroundStyle(Theme.dim).frame(width: 18)
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("Thinking").font(.ui(14.5, .semibold)).foregroundStyle(Theme.dim)
-                    RichText(text: AttributedString(e.text), size: 14, color: Theme.dim)
-                }
+            stepRow(icon: "", title: "Thinking", chip: "", mono: false, id: "thinking") {
+                RichText(text: AttributedString(e.text), size: 14, color: Theme.dim)
             }
-            .accessibilityIdentifier("thinking")
         case .tool: tool
         case .error: RichText(text: AttributedString(e.text), size: 15, color: Theme.red)
         case .end: EmptyView()
@@ -353,12 +348,16 @@ struct EntryView: View {
         }
     }
 
-    private func stepRow<T: View, D: View>(icon: String, title: String, chip: String, mono: Bool,
+    private func stepRow<T: View, D: View>(icon: String, title: String, chip: String, mono: Bool, id: String = "step",
                                            @ViewBuilder trailing: () -> T = { EmptyView() }, @ViewBuilder detail: () -> D) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             Button { open.toggle() } label: {
                 HStack(spacing: 8) {
-                    Image(systemName: icon).font(.system(size: 12, weight: .medium)).foregroundStyle(Theme.dim).frame(width: 18)
+                    Group {
+                        if icon.isEmpty { Image("Brain").renderingMode(.template).resizable().frame(width: 15, height: 15) }
+                        else { Image(systemName: icon).font(.system(size: 12, weight: .medium)) }
+                    }
+                    .foregroundStyle(Theme.dim).frame(width: 18)
                     Text(title).font(.ui(14.5, .semibold)).foregroundStyle(Theme.body).lineLimit(1).layoutPriority(1)
                     if !chip.isEmpty { Text(chip).font(mono ? .mono(12.5) : .ui(13.5)).foregroundStyle(Theme.dim).lineLimit(1) }
                     Spacer(minLength: 0)
@@ -366,7 +365,7 @@ struct EntryView: View {
                 }
                 .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.plain).accessibilityIdentifier(id)
             if open {
                 detail().padding(12).frame(maxWidth: .infinity, alignment: .leading)
                     .background(Theme.card, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
