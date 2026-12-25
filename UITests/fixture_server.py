@@ -183,8 +183,8 @@ class H(BaseHTTPRequestHandler):
         if parts in (['look', 'light'], ['look', 'dark']):
             r = subprocess.run(['xcrun', 'simctl', 'ui', 'booted', 'appearance', parts[1]], capture_output=True, text=True)
             return self._json({'ok': r.returncode == 0, 'err': r.stderr[-200:]})
-        if parts in (['voice', 'slow'], ['voice', 'fail']):
-            VOICE['slow'] = parts[1] == 'slow'
+        if parts in (['voice', 'slow'], ['voice', 'fast'], ['voice', 'fail']):
+            VOICE.update(slow=parts[1] == 'slow', fast=parts[1] == 'fast')
             return self._json({'ok': True})
         if len(parts) == 2 and parts[0] == 'build':
             APP['build'] = int(parts[1])
@@ -199,7 +199,7 @@ class H(BaseHTTPRequestHandler):
             self.wfile.write(body)
             return None
         if parts == ['api', 'log']:
-            return self._json({'log': LOG[-200:]})
+            return self._json({'log': LOG[-3000:]})
         if parts == ['api', 'file']:
             path = q.get('path', '')
             for k, v in FILES.items():
@@ -229,8 +229,8 @@ class H(BaseHTTPRequestHandler):
         if self.path == '/api/transcribe':
             n = sum(x.startswith('POST /api/transcribe') for x in LOG)
             LOG.append('POST /api/transcribe')
-            if VOICE['slow']:
-                time.sleep(5)
+            if VOICE['slow'] or VOICE.get('fast'):
+                time.sleep(5 if VOICE['slow'] else 0)
                 return self._json({'text': 'Проверка голоса'})
             return self._json({'error': 'расшифровка не вышла'}, 500) if n == 0 else self._json({'text': 'Проверка голоса'})
         LOG.append('POST ' + self.path + ' ' + body[:300])

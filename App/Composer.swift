@@ -34,6 +34,8 @@ struct Composer: View {
     @State private var micAsked = false
 
     @State private var after: String?
+
+    @State private var pausedAt = Date.distantPast
     @State private var intents: [URL: String] = [:]
     @FocusState private var focused: Bool
     @State private var open = false
@@ -150,7 +152,7 @@ struct Composer: View {
                     if canStop && transcribing && !hasText { stopButton }
                     micButton
                     if canStop && hasText {
-                        Button { send("queue") } label: {
+                        Button { if !justPaused { send("queue") } } label: {
                             ZStack { circle(Theme.ink(0.14)); Image(systemName: "text.line.last.and.arrowtriangle.forward").font(.system(size: 15, weight: .semibold)).foregroundStyle(Theme.text) }
                         }
                         .buttonStyle(.plain).disabled(!canSend)
@@ -242,7 +244,7 @@ struct Composer: View {
     }
 
     private func mic() {
-        guard !rec.recording, !micAsked else { return }
+        guard !rec.recording, !micAsked, !justPaused else { return }
         micAsked = true
         Task {
             defer { micAsked = false }
@@ -252,9 +254,12 @@ struct Composer: View {
     }
 
     private func finish(_ mode: String?) {
-        guard rec.recording, let url = rec.stop() else { return }
+        guard rec.recording else { return }
+        if mode == nil { pausedAt = .now }
+        guard let url = rec.stop() else { return }
         hear(url, mode)
     }
+    private var justPaused: Bool { Date.now.timeIntervalSince(pausedAt) < 0.8 }
 
     private func hear(_ url: URL, _ mode: String?) {
         let key = draftKey
@@ -267,7 +272,7 @@ struct Composer: View {
                 model.voice.forget(url); intents[url] = nil
                 let go = mode ?? after
                 transcribing = false; after = nil
-                if let go { send(go) }
+                if let go { send(go) } else { pausedAt = .now }
             } catch {
                 intents[url] = mode ?? after
                 transcribing = false; after = nil

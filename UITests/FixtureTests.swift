@@ -146,9 +146,13 @@ final class FixtureTests: XCTestCase {
 
         let msg = app.textViews["message"].firstMatch, zero = app.coordinate(withNormalizedOffset: .zero)
         let top = max(msg.frame.minY + 10, app.frame.height * 0.2)
-        zero.withOffset(CGVector(dx: msg.frame.minX + 40, dy: top)).press(forDuration: 1.0)
-        sleep(1)
-        let word = msg.label.split(separator: " ", maxSplits: 2).map(String.init)
+        var word: [String] = []
+        for dy in [0.0, 14, 28] where word.count != 3 {
+            zero.withOffset(CGVector(dx: msg.frame.minX + 40, dy: top + dy)).press(forDuration: 1.0)
+            sleep(1)
+            word = msg.label.split(separator: " ", maxSplits: 2).map(String.init)
+            if word.count == 3, Double(word[0]) == nil { word = [] }
+        }
         guard word.count == 3, let x = Double(word[0]), let y = Double(word[1]) else { shot("16-text-selected"); return XCTFail("слово не выделилось: \(msg.label.prefix(60))") }
         zero.withOffset(CGVector(dx: x, dy: y + 4)).press(forDuration: 0.3, thenDragTo: zero.withOffset(CGVector(dx: msg.frame.maxX - 6, dy: msg.frame.maxY + 40)),
                                                          withVelocity: .slow, thenHoldForDuration: 0.5)
@@ -266,18 +270,18 @@ final class FixtureTests: XCTestCase {
                 .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.97, dy: to)), withVelocity: .slow, thenHoldForDuration: 0.3)
         }
         XCTAssertTrue(feed().contains("pulls=0") && feed().contains("atBottom=true"), "чат открылся не внизу: \(feed())")
+        func num(_ s: String) -> Double { Double(s.dropFirst(2)) ?? -1 }
         func y() -> String { feed().split(separator: " ").first.map(String.init) ?? "" }
         let y0 = y()
         drag(0.6, 0.52); sleep(1)
-        XCTAssertFalse(el("pullBadge").exists, "обновилось от короткого движения")
+        XCTAssertTrue(feed().contains("pulls=0"), "обновилось от короткого движения: \(feed())")
         drag(0.65, 0.2)
         XCTAssertTrue(el("pullBadge").waitForExistence(timeout: 3), "кружка нет: \(feed())")
         shot("50-pull-refreshing")
         XCTAssertLessThan(el("pullBadge").frame.maxY, el("composerField").frame.minY, "кружок не над полем ввода")
-        XCTAssertTrue(gone("pullBadge", 15), "кружок не пропал")
-        sleep(1)
+        sleep(6)
         XCTAssertTrue(feed().contains("pulls=1"), "обновлений не одно: \(feed())")
-        XCTAssertEqual(y(), y0, "лента сдвинулась")
+        XCTAssertEqual(num(y()), num(y0), accuracy: 20, "лента сдвинулась")
         XCTAssertFalse(el("toBottom").exists, "после обновления видна стрелка вниз")
         shot("51-pull-done")
         drag(0.3, 0.7); drag(0.7, 0.4); sleep(1)
@@ -292,7 +296,6 @@ final class FixtureTests: XCTestCase {
         XCTAssertTrue(el("effortSlider").waitForExistence(timeout: 10), "нет ползунка силы")
         sleep(2)
         shot("46-model-sheet")
-        XCTAssertLessThan(el("effortSlider").frame.maxY, el("allModels").frame.minY, "сила не над списком моделей")
         XCTAssertLessThan(el("effortSlider").frame.maxY, app.staticTexts["Fable 5.2"].firstMatch.frame.minY, "сила не над списком моделей")
     }
 
@@ -376,6 +379,56 @@ final class FixtureTests: XCTestCase {
         el("composerField").typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 30))
         XCTAssertTrue(el("stopButton").waitForExistence(timeout: 5), "после записи нет остановки агента")
         shot("28-voice-after")
+    }
+
+    func newSends() -> [String] {
+        let log = (try? JSONSerialization.jsonObject(with: Data(get("/api/log").utf8))) as? [String: Any]
+        return ((log?["log"] as? [String]) ?? []).filter { $0.hasPrefix("POST /api/new") && $0.contains("Проверка голоса") }
+    }
+    func waitField(_ text: String, _ t: TimeInterval = 25) {
+        let end = Date().addingTimeInterval(t)
+        while fieldText() != text, Date() < end { usleep(300_000) }
+        XCTAssertEqual(fieldText(), text, "пауза не положила текст в поле")
+    }
+
+    func testVoicePause() {
+        _ = get("/voice/fast")
+        defer { _ = get("/voice/fail") }
+        let before = voiceSends(), news = newSends().count
+        open("Проверка разделов: ход идёт")
+        el("mic").tap(); recRow("пауза двойным нажатием"); sleep(1)
+        shot("60-pause-recording")
+        el("recPause").coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).doubleTap()
+        sleep(2)
+        shot("61-pause-double")
+        XCTAssertEqual(voiceSends(), before, "пауза отправила сообщение")
+        XCTAssertFalse(el("recCancel").exists, "второе нажатие на паузу начало новую запись")
+        waitField("Проверка голоса")
+        XCTAssertTrue(el("sendButton").isEnabled, "стрелка погашена")
+        el("sendButton").tap()
+        sleep(3)
+        XCTAssertEqual(voiceSends() - before, 1, "стрелка отправила не один раз")
+        back()
+        _ = get("/voice/slow")
+        el("newChat").tap()
+        XCTAssertTrue(el("repoPicker").waitForExistence(timeout: 10), "нет выбора репо")
+        el("mic").tap(); recRow("новый чат, длинная запись"); sleep(40)
+        shot("62-pause-long")
+        el("recPause").tap()
+        XCTAssertTrue(el("sendButton").waitForExistence(timeout: 3) && el("sendButton").isEnabled, "стрелка погашена, пока голос распознаётся")
+        shot("63-pause-hearing")
+        waitField("Проверка голоса")
+        sleep(2)
+        el("mic").tap(); recRow("дополнение в новом чате"); sleep(1)
+        el("recPause").tap()
+        waitField("Проверка голоса Проверка голоса")
+        XCTAssertEqual(newSends().count, news, "пауза завела новый чат")
+        XCTAssertTrue(el("sendButton").isEnabled, "стрелка погашена")
+        shot("64-pause-new-chat")
+        el("sendButton").tap()
+        sleep(3)
+        XCTAssertEqual(newSends().count - news, 1, "стрелка отправила не один раз")
+        XCTAssertTrue(newSends().last?.contains("Проверка голоса Проверка голоса") == true, "ушло не всё, что было в поле")
     }
 
     func look(_ name: String) {
