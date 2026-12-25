@@ -164,7 +164,7 @@ final class FixtureTests: XCTestCase {
 
     func testVoiceKept() {
         open("Выделение текста")
-        el("mic").tap(); sleep(1); el("mic").tap()
+        el("mic").tap(); sleep(1); el("recSend").tap()
         XCTAssertTrue(app.alerts.firstMatch.waitForExistence(timeout: 10), "о сбое не сказано")
         app.alerts.buttons.firstMatch.tap()
         XCTAssertTrue(el("voiceRetry").waitForExistence(timeout: 5), "запись потерялась")
@@ -173,6 +173,80 @@ final class FixtureTests: XCTestCase {
         XCTAssertTrue(app.textViews.containing(NSPredicate(format: "value CONTAINS 'Проверка голоса'")).firstMatch.waitForExistence(timeout: 10)
                       || app.staticTexts["Проверка голоса"].exists, "запись не ушла со второго раза")
         XCTAssertFalse(el("voiceRetry").exists, "отправленная запись осталась")
+    }
+
+    func get(_ path: String) -> String {
+        let done = expectation(description: path); var out = ""
+        URLSession.shared.dataTask(with: URL(string: base + path)!) { d, _, _ in out = String(data: d ?? Data(), encoding: .utf8) ?? ""; done.fulfill() }.resume()
+        wait(for: [done], timeout: 15)
+        return out
+    }
+    func gone(_ id: String, _ t: TimeInterval = 10) -> Bool { el(id).waitForNonExistence(timeout: t) }
+    func fieldText() -> String { (el("composerField").value as? String) ?? "" }
+    func voiceSends() -> Int {
+        let log = (try? JSONSerialization.jsonObject(with: Data(get("/api/log").utf8))) as? [String: Any]
+        return ((log?["log"] as? [String]) ?? []).filter { $0.contains("/send ") && $0.contains("Проверка голоса") }.count
+    }
+    func recRow(_ when: String) {
+        XCTAssertTrue(el("recCancel").waitForExistence(timeout: 5), "\(when): нет крестика")
+        for id in ["recWave", "recStop", "recSend"] { XCTAssertTrue(el(id).exists, "\(when): нет \(id)") }
+        XCTAssertFalse(el("stopButton").exists, "\(when): остановка агента рядом с записью")
+        XCTAssertFalse(el("mic").exists, "\(when): микрофон остался")
+    }
+
+    func testVoiceRow() {
+        _ = get("/voice/slow")
+        defer { _ = get("/voice/fail") }
+        let before = voiceSends()
+        open("Проверка разделов: ход идёт")
+        XCTAssertTrue(el("stopButton").exists, "агент работает, а остановки нет")
+        shot("20-voice-before")
+
+        el("mic").tap(); recRow("пустое поле"); sleep(2)
+        shot("21-voice-recording")
+        el("recCancel").tap()
+        XCTAssertTrue(gone("recCancel"), "крестик не убрал запись")
+        XCTAssertTrue(el("stopButton").waitForExistence(timeout: 5), "после отмены нет остановки агента")
+        shot("22-voice-cancelled")
+
+        el("mic").tap(); recRow("перед стрелкой"); sleep(1)
+        el("recSend").tap()
+        XCTAssertTrue(el("sendButton").waitForExistence(timeout: 3), "нет стрелки, пока распознаётся")
+        XCTAssertFalse(el("sendButton").isEnabled, "отправку можно нажать второй раз")
+        shot("23-voice-sending")
+        XCTAssertTrue(gone("sendButton", 20), "голосовое не ушло")
+        XCTAssertTrue(el("stopButton").waitForExistence(timeout: 5), "после отправки нет остановки агента")
+        sleep(2)
+        shot("24-voice-sent")
+        XCTAssertEqual(voiceSends() - before, 1, "стрелка отправила не один раз")
+
+        el("mic").tap(); recRow("перед стопом и стрелкой"); sleep(1)
+        el("recStop").tap()
+        XCTAssertTrue(el("sendButton").waitForExistence(timeout: 3), "нет стрелки после стопа")
+        el("sendButton").tap()
+        XCTAssertTrue(gone("sendButton", 20), "голосовое не ушло после стопа и стрелки")
+        sleep(2)
+        XCTAssertEqual(voiceSends() - before, 2, "стрелка во время распознавания отправила не один раз")
+
+        el("composerField").tap()
+        el("composerField").typeText("Draft")
+        el("mic").tap(); recRow("с текстом"); sleep(1)
+        shot("25-voice-with-text")
+        el("recCancel").tap()
+        XCTAssertTrue(gone("recCancel"), "крестик не убрал запись")
+        XCTAssertEqual(fieldText(), "Draft", "крестик тронул набранный текст")
+        el("mic").tap(); recRow("второй раз с текстом"); sleep(1)
+        el("recStop").tap()
+        shot("26-voice-hearing")
+        let end = Date().addingTimeInterval(20)
+        while !fieldText().contains("Проверка голоса"), Date() < end { usleep(300_000) }
+        XCTAssertEqual(fieldText(), "Draft Проверка голоса", "стоп не положил текст в поле")
+        shot("27-voice-stopped")
+        XCTAssertEqual(voiceSends() - before, 2, "стоп отправил сообщение сам")
+
+        el("composerField").typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 30))
+        XCTAssertTrue(el("stopButton").waitForExistence(timeout: 5), "после записи нет остановки агента")
+        shot("28-voice-after")
     }
 
     func look(_ name: String) {

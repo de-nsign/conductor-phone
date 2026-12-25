@@ -704,7 +704,9 @@ struct NewChatView: View {
     }
 
     private func send(_ typed: String, _ mentions: [String], _ files: [String]) {
-        guard preset != nil || repo != nil else { return }
+        guard preset != nil || repo != nil else {
+            model.addDraft("new", typed); model.alert = "Выбери репо: список ещё не загрузился"; return
+        }
         sent = (typed, files); note = "отправляется…"
         let tok = token
         let m = mdl

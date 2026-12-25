@@ -31,6 +31,10 @@ struct Composer: View {
     @State private var confirmStop = false
     @State private var rec = Recorder()
     @State private var transcribing = false
+    @State private var micAsked = false
+
+    @State private var after: String?
+    @State private var intents: [URL: String] = [:]
     @FocusState private var focused: Bool
     @State private var open = false
 
@@ -38,17 +42,22 @@ struct Composer: View {
         Binding(get: { model.draft(draftKey) }, set: { model.setDraft(draftKey, $0) })
     }
     private var hasText: Bool { !model.draft(draftKey).trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !files.isEmpty }
-    private var canSend: Bool { hasText && !files.contains { $0.mention == nil } }
 
-    private var expanded: Bool { open || focused || hasText || rec.recording || transcribing || header != nil || !model.voice.kept(draftKey).isEmpty }
+    private var canSend: Bool { transcribing ? after == nil : hasText && !files.contains { $0.mention == nil } }
+
+    private var expanded: Bool {
+        if rec.recording { return hasText || header != nil }
+        return open || focused || hasText || transcribing || header != nil || !model.voice.kept(draftKey).isEmpty
+    }
+    private var recOnly: Bool { rec.recording && !expanded }
 
     private func circle(_ fill: Color) -> some View { Circle().fill(fill).frame(width: 36, height: 36) }
     private var micButton: some View {
         Button { mic() } label: {
             ZStack {
-                circle(rec.recording ? Theme.red.opacity(0.25) : Theme.ink(0.1))
+                circle(Theme.ink(0.1))
                 if transcribing { ProgressView().tint(Theme.text) }
-                else { Image(systemName: rec.recording ? "stop.fill" : "mic").font(.system(size: rec.recording ? 13 : 17)).foregroundStyle(rec.recording ? Theme.red : Theme.text) }
+                else { Image(systemName: "mic").font(.system(size: 17)).foregroundStyle(Theme.text) }
             }
         }
         .buttonStyle(.plain).disabled(transcribing)
@@ -60,6 +69,21 @@ struct Composer: View {
         }
         .buttonStyle(.plain)
         .accessibilityLabel("Остановить").accessibilityIdentifier("stopButton")
+    }
+
+    private var recBar: some View {
+        HStack(spacing: 8) {
+            recButton("xmark", Theme.ink(0.06), Theme.text, 17, "Отменить запись", "recCancel") { rec.cancel() }
+            RecWave(rec: rec).padding(.horizontal, 8)
+            recButton("stop.fill", Theme.ink(0.1), Theme.text, 14, "Закончить запись", "recStop") { finish(nil) }
+            recButton("arrow.up", Theme.solid, Theme.onSolid, 17, "Закончить и отправить", "recSend") { finish("steer") }
+        }
+    }
+    private func recButton(_ icon: String, _ fill: Color, _ ink: Color, _ size: CGFloat, _ label: String, _ id: String, _ act: @escaping () -> Void) -> some View {
+        Button(action: act) {
+            ZStack { circle(fill); Image(systemName: icon).font(.system(size: size, weight: .medium)).foregroundStyle(ink) }.contentShape(Circle())
+        }
+        .buttonStyle(.plain).accessibilityLabel(label).accessibilityIdentifier(id)
     }
     private var plusMenu: some View {
         Menu {
@@ -95,31 +119,35 @@ struct Composer: View {
                 }
                 .padding(.bottom, 10)
             }
-            if expanded { keptRecs }
+            if expanded, !rec.recording { keptRecs }
             HStack(spacing: 0) {
-                if !expanded { plusMenu.padding(.trailing, 13).transition(.opacity) }
+                if !expanded, !rec.recording { plusMenu.padding(.trailing, 13).transition(.opacity) }
                 TextField(transcribing ? "Расшифровываю…" : placeholder, text: text, axis: .vertical)
                     .font(.ui(17)).lineLimit(expanded ? 1...8 : 1...1).focused($focused).tint(Theme.link)
-                    .frame(minHeight: expanded ? 61 : 47, alignment: expanded ? .topLeading : .leading)
+
+                    .frame(minHeight: recOnly ? 0 : expanded ? 61 : 47, maxHeight: recOnly ? 0 : nil, alignment: expanded ? .topLeading : .leading)
+                    .opacity(recOnly ? 0 : 1).allowsHitTesting(!recOnly).accessibilityHidden(recOnly)
                     .accessibilityIdentifier("composerField")
-                if !expanded {
+                if !expanded, !rec.recording {
                     HStack(spacing: 8) { if canStop { stopButton }; micButton }.padding(.leading, 8).transition(.opacity)
                 }
             }
-            if expanded {
+            if rec.recording {
+                recBar.padding(.leading, expanded ? -5 : 0).transition(.opacity)
+            } else if expanded {
                 HStack(spacing: 12) {
                     plusMenu.padding(.leading, -7)
                     Spacer(minLength: 0)
                     Button(action: onModel) {
                         HStack(spacing: 8) {
-                            if modelIcon && !rec.recording { ClaudeIcon(size: 16) }
-                            Text(rec.recording ? "● \(rec.clock)" : modelLabel).font(.ui(14, .medium)).monospacedDigit()
-                                .foregroundStyle(rec.recording ? Theme.red : Theme.text.opacity(0.9)).lineLimit(1)
+                            if modelIcon { ClaudeIcon(size: 16) }
+                            Text(modelLabel).font(.ui(14, .medium)).foregroundStyle(Theme.text.opacity(0.9)).lineLimit(1)
                         }
                         .padding(.trailing, 5).frame(height: 36).contentShape(Rectangle())
                     }
-                    .buttonStyle(.plain).disabled(rec.recording)
+                    .buttonStyle(.plain)
                     .accessibilityIdentifier("modelButton")
+                    if canStop && transcribing && !hasText { stopButton }
                     micButton
                     if canStop && hasText {
                         Button { send("queue") } label: {
@@ -128,7 +156,7 @@ struct Composer: View {
                         .buttonStyle(.plain).disabled(!canSend)
                         .accessibilityLabel("В очередь").accessibilityIdentifier("queueButton")
                     }
-                    if canStop && !hasText { stopButton } else {
+                    if canStop && !hasText && !transcribing { stopButton } else {
                         Button { send("steer") } label: {
                             ZStack { circle(canSend ? Theme.solid : Theme.solidOff); Image(systemName: "arrow.up").font(.system(size: 16, weight: .semibold)).foregroundStyle(canSend ? Theme.onSolid : Theme.onSolidOff) }
                         }
@@ -139,12 +167,12 @@ struct Composer: View {
                 .transition(.opacity)
             }
         }
-        .padding(.leading, expanded ? 21 : 9).padding(.trailing, expanded ? 16 : 5.5)
-        .padding(.top, expanded ? 22 : 0).padding(.bottom, expanded ? 16 : 0)
+        .padding(.leading, expanded ? 21 : recOnly ? 10 : 9).padding(.trailing, expanded ? 16 : recOnly ? 10 : 5.5)
+        .padding(.top, expanded ? 22 : recOnly ? 10 : 0).padding(.bottom, expanded ? 16 : recOnly ? 10 : 0)
         .frame(minHeight: 47)
-        .glassEffect(.regular, in: RoundedRectangle(cornerRadius: expanded ? 30 : 23.5, style: .continuous))
+        .glassEffect(.regular, in: RoundedRectangle(cornerRadius: expanded ? 30 : recOnly ? 28 : 23.5, style: .continuous))
         .contentShape(RoundedRectangle(cornerRadius: 30, style: .continuous))
-        .onTapGesture { focused = true }
+        .onTapGesture { if !recOnly { focused = true } }
     }
 
     var body: some View {
@@ -152,6 +180,7 @@ struct Composer: View {
         .padding(.horizontal, expanded ? -4 : 4)
         .padding(.bottom, focused ? 7 : 0)
         .animation(.snappy(duration: 0.22), value: expanded)
+        .animation(.snappy(duration: 0.22), value: rec.recording)
         .onChange(of: focused) { _, f in if !f { open = false } }
         .onChange(of: open) { _, o in if o { focused = true } }
         .photosPicker(isPresented: $showPhotos, selection: $picks, maxSelectionCount: 8, matching: .images)
@@ -175,6 +204,7 @@ struct Composer: View {
     }
 
     private func send(_ mode: String) {
+        if transcribing { if after == nil { after = mode }; return }
         if files.contains(where: { $0.state == "up" }) { model.alert = "Фото ещё загружается"; return }
         if files.contains(where: { $0.state == "err" }) { model.alert = "Одно фото не загрузилось: убери его крестиком"; return }
         let typed = model.draft(draftKey).trimmingCharacters(in: .whitespacesAndNewlines)
@@ -212,30 +242,37 @@ struct Composer: View {
     }
 
     private func mic() {
-        if rec.recording {
-            if let url = rec.stop() { hear(url) }
-            return
-        }
+        guard !rec.recording, !micAsked else { return }
+        micAsked = true
         Task {
+            defer { micAsked = false }
             if await rec.start(Voice.file(for: draftKey)) { model.voice.warm() }
             else { model.alert = "Нет доступа к микрофону: разреши его в Настройках iPhone" }
         }
     }
 
-    private func hear(_ url: URL) {
+    private func finish(_ mode: String?) {
+        guard rec.recording, let url = rec.stop() else { return }
+        hear(url, mode)
+    }
+
+    private func hear(_ url: URL, _ mode: String?) {
         let key = draftKey
-        transcribing = true
+        after = mode; transcribing = true
         Task {
-            defer { transcribing = false }
             do {
                 let t = try await model.voice.text(url)
                 let before = model.draft(key)
                 model.setDraft(key, before.isEmpty ? t : before.trimmingCharacters(in: .whitespaces) + " " + t)
-                model.voice.forget(url)
-                if key != "new" || wsId != nil { send("steer") }
+                model.voice.forget(url); intents[url] = nil
+                let go = mode ?? after
+                transcribing = false; after = nil
+                if let go { send(go) }
             } catch {
+                intents[url] = mode ?? after
+                transcribing = false; after = nil
                 model.voice.keep(url)
-                model.alert = "Не расшифровалось: \(error.localizedDescription). Запись сохранена, её можно отправить ещё раз"
+                model.alert = "Не расшифровалось: \(error.localizedDescription). Запись сохранена, нажми «Ещё раз»"
             }
         }
     }
@@ -246,7 +283,7 @@ struct Composer: View {
                 Image(systemName: "waveform").font(.system(size: 14)).foregroundStyle(Theme.dim)
                 Text("Запись \(r.clock)").font(.ui(14)).foregroundStyle(Theme.body).monospacedDigit()
                 Spacer(minLength: 0)
-                Button("Ещё раз") { hear(r.url) }.font(.ui(14, .semibold)).foregroundStyle(Theme.link).accessibilityIdentifier("voiceRetry")
+                Button("Ещё раз") { hear(r.url, intents[r.url]) }.font(.ui(14, .semibold)).foregroundStyle(Theme.link).accessibilityIdentifier("voiceRetry")
                 Button { model.voice.forget(r.url) } label: { Image(systemName: "xmark").font(.system(size: 12, weight: .semibold)).foregroundStyle(Theme.dim).frame(width: 30, height: 30) }
                     .accessibilityLabel("Удалить запись")
             }
@@ -259,6 +296,8 @@ struct Composer: View {
 final class Recorder {
     var recording = false
     var clock = "0:00"
+
+    private(set) var levels: [Double] = []
     @ObservationIgnored private var recorder: AVAudioRecorder?
     @ObservationIgnored private var timer: Timer?
     @ObservationIgnored private var started = Date()
@@ -274,17 +313,33 @@ final class Recorder {
             let r = try AVAudioRecorder(url: to, settings: [
                 AVFormatIDKey: kAudioFormatMPEG4AAC, AVSampleRateKey: 44100, AVNumberOfChannelsKey: 1,
                 AVEncoderAudioQualityKey: AVAudioQuality.high.rawValue])
+            r.isMeteringEnabled = true
             guard r.record() else { return false }
-            recorder = r; url = to; started = .now; recording = true; clock = "0:00"
-            timer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in
-                Task { @MainActor in
-                    guard let self else { return }
-                    let s = Int(Date.now.timeIntervalSince(self.started))
-                    self.clock = "\(s / 60):" + String(format: "%02d", s % 60)
-                }
-            }
+            recorder = r; url = to
+            run()
             return true
         } catch { return false }
+    }
+
+    private func run() {
+        started = .now; clock = "0:00"; levels = []; recording = true
+        let t = Timer(timeInterval: 0.07, repeats: true) { [weak self] _ in Task { @MainActor in self?.tick() } }
+        RunLoop.main.add(t, forMode: .common)
+        timer = t
+    }
+
+    private func tick() {
+        guard recording else { return }
+        let past = Date.now.timeIntervalSince(started), s = Int(past)
+        let now = "\(s / 60):" + String(format: "%02d", s % 60)
+        if now != clock { clock = now }
+        var level = abs(sin(past * 2.1) * sin(past * 9))
+        if let r = recorder {
+            r.updateMeters()
+            level = min(1, max(0, (Double(r.averagePower(forChannel: 0)) + 45) / 35))
+        }
+        levels.append(level)
+        if levels.count > 120 { levels.removeFirst(levels.count - 120) }
     }
 
     func stop() -> URL? {
@@ -309,8 +364,31 @@ final class Recorder {
             for i in 0..<88200 { b.floatChannelData![0][i] = 0.2 * sin(Float(i) * 0.06) }
             try f.write(from: b)
         } catch { return false }
-        url = to; recording = true; clock = "0:02"
+        url = to
+        run()
         return true
+    }
+}
+
+private struct RecWave: View {
+    var rec: Recorder
+    var body: some View {
+        HStack(spacing: 8) {
+            Canvas { c, size in
+                let step = 5.5, dot = 2.5
+                let n = Int(size.width / step), tail = Array(rec.levels.suffix(n))
+                for i in 0..<n {
+                    let k = i - (n - tail.count)
+                    let h = dot + (k >= 0 ? tail[k] : 0) * (size.height - dot)
+                    let r = CGRect(x: Double(i) * step, y: (size.height - h) / 2, width: dot, height: h)
+                    c.fill(Path(roundedRect: r, cornerRadius: dot / 2), with: .color(Theme.text.opacity(0.75)))
+                }
+            }
+            .frame(height: 28).frame(maxWidth: .infinity)
+            Text(rec.clock).font(.ui(12)).monospacedDigit().foregroundStyle(Theme.dim)
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Идёт запись").accessibilityValue(rec.clock).accessibilityIdentifier("recWave")
     }
 }
 

@@ -37,6 +37,8 @@ jobs:
         if: failure()
         with: { name: build-log, path: build/device.log, retention-days: 7 }
   sim:
+    needs: device
+
     runs-on: macos-26
     timeout-minutes: 45
     strategy:
@@ -44,8 +46,9 @@ jobs:
       max-parallel: 2
       matrix:
         include:
+          - { part: voice, tests: testVoiceKept testVoiceRow }
           - { part: done, tests: testDoneChat }
-          - { part: text, tests: testWholeTextAndPlus testVoiceKept testList testNewCreates }
+          - { part: text, tests: testWholeTextAndPlus testList testNewCreates }
           - { part: rest, tests: testLiveChat testAsk testNewChat }
           - { part: look, tests: testLight }
     steps:

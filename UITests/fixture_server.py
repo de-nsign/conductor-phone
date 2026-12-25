@@ -103,6 +103,7 @@ FILES = {'phone/README.md': '# Кондуктор с телефона\n\nВкл�
          'голосом и с фото.\n\n- **Ссылки** нажимаются все.\n- Файл открывается экраном чтения.\n\n```\nbash phone/ios/build.sh\n```\n'}
 LOG = []
 NEW = {'at': 0, 'asked': 0}
+VOICE = {'slow': False}
 
 def items_of(sid):
     return ASK_ITEMS if sid == ASK else TEXT_ITEMS if sid == TEXT else CHATS.get(sid, CHATS[DONE])
@@ -160,6 +161,9 @@ class H(BaseHTTPRequestHandler):
         if parts in (['look', 'light'], ['look', 'dark']):
             r = subprocess.run(['xcrun', 'simctl', 'ui', 'booted', 'appearance', parts[1]], capture_output=True, text=True)
             return self._json({'ok': r.returncode == 0, 'err': r.stderr[-200:]})
+        if parts in (['voice', 'slow'], ['voice', 'fail']):
+            VOICE['slow'] = parts[1] == 'slow'
+            return self._json({'ok': True})
         if parts == ['api', 'log']:
             return self._json({'log': LOG[-200:]})
         if parts == ['api', 'file']:
@@ -191,6 +195,9 @@ class H(BaseHTTPRequestHandler):
         if self.path == '/api/transcribe':
             n = sum(x.startswith('POST /api/transcribe') for x in LOG)
             LOG.append('POST /api/transcribe')
+            if VOICE['slow']:
+                time.sleep(5)
+                return self._json({'text': 'Проверка голоса'})
             return self._json({'error': 'расшифровка не вышла'}, 500) if n == 0 else self._json({'text': 'Проверка голоса'})
         LOG.append('POST ' + self.path + ' ' + body[:300])
         if self.path == '/api/new':
