@@ -35,6 +35,8 @@ final class AppModel {
     var uiWarn = ""
     var update: AppUpdate?
     var updating = false
+    var updateLater = false
+    var recording = false
     var linkError: String?
     var closing: Set<String> = []
     var path: [Route] = []
@@ -156,7 +158,7 @@ final class AppModel {
         }
         resendOutbox()
     }
-    func stop() { loop?.cancel(); loop = nil }
+    func stop() { loop?.cancel(); loop = nil; updateLater = false }
 
     private func connect() async -> Bool {
         var list = API.candidates()
@@ -186,7 +188,7 @@ final class AppModel {
             let l = Limits(r.o("limits"))
             if l != limits { limits = l }
             let u = AppUpdate(r.o("app"))
-            if u != update { update = u; updating = false }
+            if u != update { update = u; updating = false; updateLater = false }
             fails = 0; loaded = true
             if !askedModels { askedModels = true; Task { await loadModels() } }
             if linkError != nil { linkError = nil }

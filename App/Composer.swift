@@ -183,6 +183,7 @@ struct Composer: View {
         .padding(.bottom, focused ? 7 : 0)
         .animation(.snappy(duration: 0.22), value: expanded)
         .animation(.snappy(duration: 0.22), value: rec.recording)
+        .onChange(of: rec.recording) { _, r in model.recording = r }
         .onChange(of: focused) { _, f in if !f { open = false } }
         .onChange(of: open) { _, o in if o { focused = true } }
         .photosPicker(isPresented: $showPhotos, selection: $picks, maxSelectionCount: 8, matching: .images)
@@ -202,7 +203,7 @@ struct Composer: View {
         }
         .onChange(of: wsId) { _, _ in files = [] }
         .onAppear { if focusOnAppear { open = true; focused = true } }
-        .onDisappear { if rec.recording { rec.cancel() } }
+        .onDisappear { if rec.recording { rec.cancel(); model.recording = false } }
     }
 
     private func send(_ mode: String) {
