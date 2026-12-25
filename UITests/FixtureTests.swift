@@ -189,7 +189,7 @@ final class FixtureTests: XCTestCase {
     }
     func recRow(_ when: String) {
         XCTAssertTrue(el("recCancel").waitForExistence(timeout: 5), "\(when): нет крестика")
-        for id in ["recWave", "recStop", "recSend"] { XCTAssertTrue(el(id).exists, "\(when): нет \(id)") }
+        for id in ["recWave", "recPause", "recSend"] { XCTAssertTrue(el(id).exists, "\(when): нет \(id)") }
         XCTAssertFalse(el("stopButton").exists, "\(when): остановка агента рядом с записью")
         XCTAssertFalse(el("mic").exists, "\(when): микрофон остался")
     }
@@ -335,11 +335,11 @@ final class FixtureTests: XCTestCase {
         shot("24-voice-sent")
         XCTAssertEqual(voiceSends() - before, 1, "стрелка отправила не один раз")
 
-        el("mic").tap(); recRow("перед стопом и стрелкой"); sleep(1)
-        el("recStop").tap()
-        XCTAssertTrue(el("sendButton").waitForExistence(timeout: 3), "нет стрелки после стопа")
+        el("mic").tap(); recRow("перед паузой и стрелкой"); sleep(1)
+        el("recPause").tap()
+        XCTAssertTrue(el("sendButton").waitForExistence(timeout: 3), "нет стрелки после паузы")
         el("sendButton").tap()
-        XCTAssertTrue(gone("sendButton", 20), "голосовое не ушло после стопа и стрелки")
+        XCTAssertTrue(gone("sendButton", 20), "голосовое не ушло после паузы и стрелки")
         sleep(2)
         XCTAssertEqual(voiceSends() - before, 2, "стрелка во время распознавания отправила не один раз")
 
@@ -351,13 +351,27 @@ final class FixtureTests: XCTestCase {
         XCTAssertTrue(gone("recCancel"), "крестик не убрал запись")
         XCTAssertEqual(fieldText(), "Draft", "крестик тронул набранный текст")
         el("mic").tap(); recRow("второй раз с текстом"); sleep(1)
-        el("recStop").tap()
+        el("recPause").tap()
         shot("26-voice-hearing")
         let end = Date().addingTimeInterval(20)
         while !fieldText().contains("Проверка голоса"), Date() < end { usleep(300_000) }
-        XCTAssertEqual(fieldText(), "Draft Проверка голоса", "стоп не положил текст в поле")
-        shot("27-voice-stopped")
-        XCTAssertEqual(voiceSends() - before, 2, "стоп отправил сообщение сам")
+        XCTAssertEqual(fieldText(), "Draft Проверка голоса", "пауза не положила текст в поле")
+        shot("27-voice-paused")
+        XCTAssertEqual(voiceSends() - before, 2, "пауза отправила сообщение сама")
+
+        el("composerField").typeText(" more")
+        el("mic").tap(); recRow("дополнение"); sleep(1)
+        XCTAssertTrue(el("recSend").isEnabled, "во время записи стрелка погашена")
+        shot("27b-voice-adding")
+        el("recSend").tap()
+        let sent = Date().addingTimeInterval(20)
+        while voiceSends() - before < 3, Date() < sent { usleep(300_000) }
+        sleep(1)
+        XCTAssertEqual(voiceSends() - before, 3, "дополненное ушло не одним сообщением")
+        XCTAssertTrue(get("/api/log").contains("Draft Проверка голоса more Проверка голоса"), "ушло не всё, что было в поле")
+        shot("27c-voice-sent-all")
+        el("composerField").tap()
+        el("composerField").typeText("x")
 
         el("composerField").typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 30))
         XCTAssertTrue(el("stopButton").waitForExistence(timeout: 5), "после записи нет остановки агента")

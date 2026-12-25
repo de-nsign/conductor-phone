@@ -75,7 +75,7 @@ struct Composer: View {
         HStack(spacing: 8) {
             recButton("xmark", Theme.ink(0.06), Theme.text, 17, "Отменить запись", "recCancel") { rec.cancel() }
             RecWave(rec: rec).padding(.horizontal, 8)
-            recButton("stop.fill", Theme.ink(0.1), Theme.text, 14, "Закончить запись", "recStop") { finish(nil) }
+            recButton("pause.fill", Theme.ink(0.1), Theme.text, 15, "Пауза: текст в поле", "recPause") { finish(nil) }
             recButton("arrow.up", Theme.solid, Theme.onSolid, 17, "Закончить и отправить", "recSend") { finish("steer") }
         }
     }
