@@ -240,6 +240,18 @@ final class FixtureTests: XCTestCase {
         return ((log?["log"] as? [String]) ?? []).filter { $0.contains("/api/shot") && $0.contains("pos=3") }
     }
 
+    func testModelSheet() {
+        open("Проверка разделов: всё готово")
+        el("composerField").tap()
+        XCTAssertTrue(el("modelButton").waitForExistence(timeout: 5), "нет подписи модели")
+        el("modelButton").tap()
+        XCTAssertTrue(el("effortSlider").waitForExistence(timeout: 10), "нет ползунка силы")
+        sleep(2)
+        shot("46-model-sheet")
+        XCTAssertLessThan(el("effortSlider").frame.maxY, el("allModels").frame.minY, "сила не над списком моделей")
+        XCTAssertLessThan(el("effortSlider").frame.maxY, app.staticTexts["Fable 5.2"].firstMatch.frame.minY, "сила не над списком моделей")
+    }
+
     func testUpdate() {
         XCTAssertFalse(el("appUpdate").exists, "свежая сборка просит обновиться")
         shot("44-list-fresh")

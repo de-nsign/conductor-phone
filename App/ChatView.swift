@@ -480,32 +480,6 @@ struct ModelSheet: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
                     if shown.isEmpty { Text(model.modelsError ?? "Загружаю модели…").font(.ui(15)).foregroundStyle(Theme.dim).frame(maxWidth: .infinity).padding(.top, 20) }
-                    if !shown.isEmpty {
-                        VStack(spacing: 0) {
-                            ForEach(Array(shown.enumerated()), id: \.element.id) { i, m in
-                                Button { pick(FavModel(["model": m.model, "thinkingLevel": (m.model == current.model ? cur : m.level ?? model.catalogModel(m.model, m.agent)?.efforts.first { $0 == "high" }) ?? "", "agent": m.agent])); dismiss() } label: {
-                                    HStack(spacing: 14) {
-                                        if m.agent == "claude" { ClaudeIcon(size: 20) }
-                                        Text(model.modelName(m.model, m.agent)).font(.ui(17)).foregroundStyle(Theme.text)
-                                        if m.agent != "claude" { Text(m.agent).font(.ui(13)).foregroundStyle(Theme.faint) }
-                                        Spacer()
-                                        if m.model == current.model { Image(systemName: "checkmark").font(.system(size: 15, weight: .semibold)).foregroundStyle(Theme.link) }
-                                    }
-                                    .padding(.horizontal, 16).frame(height: 56).contentShape(Rectangle())
-                                }
-                                .buttonStyle(.plain)
-                                if i < shown.count - 1 || (!all && !extra.isEmpty) { Rectangle().fill(Theme.line).frame(height: 1).padding(.leading, 16) }
-                            }
-                            if !all && !extra.isEmpty {
-                                Button { all = true } label: {
-                                    HStack { Text("All").font(.ui(17)).foregroundStyle(Theme.text); Spacer(); Image(systemName: "chevron.right").font(.system(size: 15, weight: .medium)).foregroundStyle(Theme.dim) }
-                                        .padding(.horizontal, 16).frame(height: 56).contentShape(Rectangle())
-                                }
-                                .buttonStyle(.plain).accessibilityIdentifier("allModels")
-                            }
-                        }
-                        .background(Theme.sheetCard, in: RoundedRectangle(cornerRadius: 26, style: .continuous))
-                    }
                     let levels = info?.efforts ?? current.model.flatMap { model.efforts[$0] } ?? uniq(list.filter { $0.model == current.model }.compactMap(\.level))
                     let canFast = fast != nil && (info?.fast ?? false)
                     if !all, levels.count > 1 || canFast, let m = current.model {
@@ -528,6 +502,32 @@ struct ModelSheet: View {
                                 .tint(Theme.green)
                                 .padding(.horizontal, 19).frame(height: 56)
                                 .accessibilityIdentifier("fastMode")
+                            }
+                        }
+                        .background(Theme.sheetCard, in: RoundedRectangle(cornerRadius: 26, style: .continuous))
+                    }
+                    if !shown.isEmpty {
+                        VStack(spacing: 0) {
+                            ForEach(Array(shown.enumerated()), id: \.element.id) { i, m in
+                                Button { pick(FavModel(["model": m.model, "thinkingLevel": (m.model == current.model ? cur : m.level ?? model.catalogModel(m.model, m.agent)?.efforts.first { $0 == "high" }) ?? "", "agent": m.agent])); dismiss() } label: {
+                                    HStack(spacing: 14) {
+                                        if m.agent == "claude" { ClaudeIcon(size: 20) }
+                                        Text(model.modelName(m.model, m.agent)).font(.ui(17)).foregroundStyle(Theme.text)
+                                        if m.agent != "claude" { Text(m.agent).font(.ui(13)).foregroundStyle(Theme.faint) }
+                                        Spacer()
+                                        if m.model == current.model { Image(systemName: "checkmark").font(.system(size: 15, weight: .semibold)).foregroundStyle(Theme.link) }
+                                    }
+                                    .padding(.horizontal, 16).frame(height: 56).contentShape(Rectangle())
+                                }
+                                .buttonStyle(.plain)
+                                if i < shown.count - 1 || (!all && !extra.isEmpty) { Rectangle().fill(Theme.line).frame(height: 1).padding(.leading, 16) }
+                            }
+                            if !all && !extra.isEmpty {
+                                Button { all = true } label: {
+                                    HStack { Text("All").font(.ui(17)).foregroundStyle(Theme.text); Spacer(); Image(systemName: "chevron.right").font(.system(size: 15, weight: .medium)).foregroundStyle(Theme.dim) }
+                                        .padding(.horizontal, 16).frame(height: 56).contentShape(Rectangle())
+                                }
+                                .buttonStyle(.plain).accessibilityIdentifier("allModels")
                             }
                         }
                         .background(Theme.sheetCard, in: RoundedRectangle(cornerRadius: 26, style: .continuous))
