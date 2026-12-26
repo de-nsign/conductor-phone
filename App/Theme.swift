@@ -111,7 +111,7 @@ struct MatrixIcon: View {
 
     private func draw(_ ctx: inout GraphicsContext, _ sz: CGSize, _ now: Double?) {
         let u = sz.width / 16
-        let base = state == .working ? Theme.text.opacity(0.16) : state == .waiting ? Theme.dim.opacity(0.32) : color
+        let base = state == .working ? Theme.text.opacity(0.16) : state == .waiting ? Theme.dim.opacity(0.3) : color
         for i in 0..<16 {
             let r = CGRect(x: (2.5 + Double(i % 4) * 3) * u, y: (2.5 + Double(i / 4) * 3) * u, width: 1.5 * u, height: 1.5 * u)
             ctx.fill(Path(r), with: .color(base))
@@ -122,7 +122,7 @@ struct MatrixIcon: View {
                 var a = row == 1 ? 1.0 : 0
                 if let now {
                     let late = Double((4 - row) % 4) * .pi / 2 / 3.2
-                    a = Self.wave(((now + late) / 1.9635).truncatingRemainder(dividingBy: 1))
+                    a = Self.steep(Self.wave(((now + late) / 1.9635).truncatingRemainder(dividingBy: 1)), 0.45, 0.8)
                 }
                 let r = CGRect(x: (2.5 + Double(i % 4) * 3) * u, y: (2.5 + Double(row) * 3) * u, width: 1.5 * u, height: 1.5 * u)
                 ctx.fill(Path(r), with: .color(Theme.text.opacity(a)))
@@ -137,7 +137,7 @@ struct MatrixIcon: View {
                 let n = Double((e * 23 + 11) % 49) / 49, dur = 1.15 + Double((e * 17 + 5) % 13) / 13
                 let ph = ((now / dur) + n).truncatingRemainder(dividingBy: 1)
                 a = ph < 0.5 ? ph * 2 : (1 - ph) * 2
-                a = a * a
+                a = Self.steep(a, 0.55, 0.8)
             } else { a = fixed.contains(e) ? 1 : 0 }
             if a < 0.03 { continue }
             let r = CGRect(x: (2.5 + Double(e % 7) * 1.5) * u, y: (2.5 + Double(e / 7) * 1.5) * u, width: 1.5 * u, height: 1.5 * u)
@@ -153,6 +153,11 @@ extension MatrixIcon {
         let e = (q % 2 == 0 ? UnitCurve.easeOut : UnitCurve.easeIn).value(at: t)
         let from = [0.5, 1, 0.5, 0][q], to = [1, 0.5, 0, 0.5][q]
         return from + (to - from) * e
+    }
+
+    static func steep(_ a: Double, _ lo: Double, _ hi: Double) -> Double {
+        let x = min(1, max(0, (a - lo) / (hi - lo)))
+        return x * x * (3 - 2 * x)
     }
 }
 

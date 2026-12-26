@@ -88,7 +88,7 @@ final class FixtureTests: XCTestCase {
         XCTAssertTrue(row.waitForExistence(timeout: 20)); sleep(4)
         XCTAssertTrue(row.label.contains("уведомления включены"), "после перезапуска колокольчик пропал")
 
-        row.press(forDuration: 1.2)
+        row.press(forDuration: 2)
         XCTAssertTrue(app.buttons["Выключить уведомления"].waitForExistence(timeout: 5), "нет меню по долгому нажатию")
         for b in ["Переименовать", "Отметить непрочитанной", "Архивировать"] { XCTAssertTrue(app.buttons[b].exists, "в меню нет «\(b)»") }
         XCTAssertFalse(app.buttons["Остановить агента"].exists, "у свободной вкладки нечего останавливать")
@@ -98,12 +98,12 @@ final class FixtureTests: XCTestCase {
         sleep(1)
         XCTAssertTrue(row.label.contains("непрочитано"), "не отметилась непрочитанной: \(row.label)")
 
-        row.press(forDuration: 1.2)
+        row.press(forDuration: 2)
         app.buttons["Выключить уведомления"].tap()
         sleep(6)
         XCTAssertFalse(row.label.contains("уведомления включены"), "колокольчик не выключился")
 
-        row.press(forDuration: 1.2)
+        row.press(forDuration: 2)
         app.buttons["Переименовать"].tap()
         let field = app.alerts.textFields.firstMatch
         XCTAssertTrue(field.waitForExistence(timeout: 5), "нет поля имени")
@@ -117,7 +117,7 @@ final class FixtureTests: XCTestCase {
         XCTAssertTrue(el("tab-\(title) и ответ").exists, "имя вернулось к старому")
         shot("55-renamed")
 
-        el("tab-Проверка разделов: ход идёт").press(forDuration: 1.2)
+        el("tab-Проверка разделов: ход идёт").press(forDuration: 2)
         XCTAssertTrue(app.buttons["Остановить агента"].waitForExistence(timeout: 5), "работающего агента не остановить из меню")
         sleep(1)
         shot("56-menu-working")
@@ -137,9 +137,12 @@ final class FixtureTests: XCTestCase {
         sleep(5)
         app.terminate()
         sleep(2)
-        _ = get("/push/\(sid)")
-        let note = home.otherElements["NotificationShortLookView"].firstMatch
-        XCTAssertTrue(note.waitForExistence(timeout: 90), "уведомления нет на экране")
+        let note = home.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS 'Раздел 11 проверен'")).firstMatch
+        for _ in 0..<5 where !note.exists {
+            _ = get("/push/\(sid)")
+            if note.waitForExistence(timeout: 20) { break }
+        }
+        XCTAssertTrue(note.exists, "уведомления нет на экране")
         shot("58-push")
         note.tap()
         XCTAssertTrue(el("chatTitle").waitForExistence(timeout: 25), "нажатие не открыло чат")
@@ -331,6 +334,7 @@ final class FixtureTests: XCTestCase {
     }
 
     func testThumbs() {
+        func mine() -> [String] { shots3().filter { $0.contains("000000000010") } }
         open("Много картинок")
         sleep(2)
         shot("60-thumbs")
@@ -340,16 +344,16 @@ final class FixtureTests: XCTestCase {
         XCTAssertEqual(last.frame.height, 36, accuracy: 1)
         XCTAssertEqual(thumbs("photo-58.jpg").count, 3, "у шага с пятью картинками не три миниатюры")
         XCTAssertTrue(app.buttons["+2"].exists)
-        let n = shots3().count
+        let n = mine().count
         XCTAssertTrue(n > 0 && n < 40, "загружено \(n) миниатюр: грузятся и строки за экраном")
         func content() -> String { feed().split(separator: " ").first { $0.hasPrefix("content=") }.map(String.init) ?? "" }
         let before = content()
         for _ in 0..<3 { app.swipeDown(velocity: .fast) }
         sleep(3)
         shot("61-thumbs-scrolled")
-        XCTAssertGreaterThan(shots3().count, n, "после прокрутки новые миниатюры не загрузились")
+        XCTAssertGreaterThan(mine().count, n, "после прокрутки новые миниатюры не загрузились")
         XCTAssertEqual(content(), before, "догрузка миниатюр изменила высоту ленты")
-        XCTAssertTrue(shots3().allSatisfy { $0.contains("&w=160") }, "в ленту пришла не маленькая копия")
+        XCTAssertTrue(mine().allSatisfy { $0.contains("&w=160") }, "в ленту пришла не маленькая копия")
         guard let seen = thumbs("photo").first(where: { $0.isHittable }) else { return XCTFail("миниатюр на экране нет") }
         seen.tap()
         XCTAssertTrue(app.buttons["Закрыть"].waitForExistence(timeout: 5), "нажатие на миниатюру не открыло картинку")

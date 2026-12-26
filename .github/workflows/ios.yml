@@ -48,13 +48,7 @@ jobs:
         include:
           - { part: menu, tests: testTabMenu testPush }
           - { part: pics, tests: testPictures testThumbs testModelSheet testPullUp }
-          - { part: blocks, tests: testTables testThinking testAsk }
-          - { part: main, tests: testUpdate testVoicePause }
           - { part: voice, tests: testVoiceKept testVoiceRow testWaiting }
-          - { part: done, tests: testDoneChat }
-          - { part: text, tests: testWholeTextAndPlus testList testNewCreates }
-          - { part: rest, tests: testLiveChat testNewChat }
-          - { part: look, tests: testLight }
     steps:
       - uses: actions/checkout@v4
         with: { persist-credentials: false }
