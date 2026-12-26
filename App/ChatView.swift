@@ -31,9 +31,9 @@ struct ChatView: View {
                                  onSend: { typed, mentions, files, mode in
                                      model.send(sid: sid, typed: typed, mentions: mentions, files: files, mode: mode)
                                  })
-                    }
+                    } else if chat.archived != nil { ArchivedBar(chat: chat) }
                 }
-                .padding(.horizontal, 12).padding(.bottom, live == nil ? 0 : 6)
+                .padding(.horizontal, 12).padding(.bottom, live == nil && chat.archived == nil ? 0 : 6)
                 .overlay(alignment: .topTrailing) { floatingButtons }
             }
             .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in keyboard = true }
@@ -125,6 +125,35 @@ struct ChatView: View {
     }
 }
 
+struct ArchivedBar: View {
+    var chat: ChatModel
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Image(systemName: "archivebox").font(.system(size: 16)).foregroundStyle(Theme.dim)
+            Text(chat.archived == "place" ? "Рабочее место в архиве" : "Чат закрыт")
+                .font(.ui(15)).foregroundStyle(Theme.text).lineLimit(2).fixedSize(horizontal: false, vertical: true)
+                .accessibilityIdentifier("archivedText")
+            Spacer(minLength: 4)
+            Button { Task { await chat.restore() } } label: {
+                ZStack {
+                    Text("Вернуть").font(.ui(15, .semibold)).foregroundStyle(Theme.onSolid).opacity(chat.restoring ? 0 : 1)
+                    if chat.restoring { ProgressView().tint(Theme.onSolid) }
+                }
+                .padding(.horizontal, 18).frame(height: 40).background(Theme.solid, in: .capsule).contentShape(.capsule)
+            }
+            .buttonStyle(.plain).disabled(chat.restoring)
+            .accessibilityLabel(chat.restoring ? "Возвращаю" : "Вернуть").accessibilityIdentifier("unarchive")
+        }
+        .padding(.leading, 18).padding(.trailing, 8).padding(.vertical, 8)
+        .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 28, style: .continuous))
+        .alert("Вернуть в новую ветку?", isPresented: Binding(get: { chat.askBranch != nil }, set: { if !$0 { chat.askBranch = nil } })) {
+            Button("Отмена", role: .cancel) {}
+            Button("Вернуть") { Task { await chat.restore(newBranch: true) } }
+        } message: { Text(chat.askBranch ?? "") }
+    }
+}
+
 struct FeedView: View {
     @Environment(AppModel.self) private var model
     var chat: ChatModel
@@ -207,9 +236,9 @@ struct FeedView: View {
                 }
                 if working { MatrixIcon(state: .working, size: 22).padding(.vertical, 4).accessibilityIdentifier("working") }
                 ForEach(chat.queue) { it in
-                    Bubble(text: AttributedString(it.text), note: it.failed ? "Кондуктор не смог отправить" : chat.paused ? "очередь на паузе" : "в очереди Кондуктора", pending: true)
+                    Bubble(text: AttributedString(it.text), note: it.failed ? "Кондуктор не смог отправить" : chat.archived == "place" ? "ждёт: рабочее место в архиве" : chat.archived != nil ? "ждёт: чат закрыт" : chat.paused ? "очередь на паузе" : "в очереди Кондуктора", pending: true)
                 }
-                if chat.paused && !chat.queue.isEmpty {
+                if chat.paused && chat.archived == nil && !chat.queue.isEmpty {
                     Button("Продолжить очередь") {
                         Task {
                             do { _ = try await model.api.act("/api/tabs/\(sid)/resume", [:]); await chat.poll(); await model.loadTabs() }

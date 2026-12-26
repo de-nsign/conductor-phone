@@ -18,6 +18,7 @@ LONGASK = 'b0000000-0000-4000-8000-000000000009'
 PICS = 'b0000000-0000-4000-8000-000000000007'
 GALLERY = 'b0000000-0000-4000-8000-000000000010'
 LINKS = 'b0000000-0000-4000-8000-000000000011'
+OLD = 'b0000000-0000-4000-8000-000000000012'
 NOW = time.strftime('%Y-%m-%dT%H:%M:%S.000Z', time.gmtime())
 
 def tab(sid, title, repo, ws, status='idle', **kw):
@@ -191,6 +192,8 @@ def docx():
 
 RAW = {'contract.pdf': pdf(), 'contract.docx': docx(), 'later.pdf': pdf(), 'dump.bin': b'\0\1\2' * 500}
 LATER = {'n': 0}
+OLD_TAB = tab(OLD, 'Старая задача', 'app', 'ws-old-0001')
+BACK = {'on': False}
 FILES = {'phone/README.md': '# Кондуктор с телефона\n\nВкладки Кондуктора на iPhone: список, переписка, отправка текстом, '
          'голосом и с фото.\n\n- **Ссылки** нажимаются все.\n- Файл открывается экраном чтения.\n\n```\nbash phone/ios/build.sh\n```\n'}
 LOG = []
@@ -251,7 +254,7 @@ class H(BaseHTTPRequestHandler):
             return self._json({'workspaces': [{'id': t['workspace_id'], 'name': t['title'], 'branch': t['branch'],
                                                'repo': t['repo'], 'model': t['model'], 'effort': t['effort']} for t in TABS]})
         if parts == ['api', 'archive']:
-            return self._json({'chats': [], 'more': False})
+            return self._json({'chats': [{**OLD_TAB, 'archived': True}] if not BACK['on'] else [], 'more': False})
         if parts in (['look', 'light'], ['look', 'dark']):
             r = subprocess.run(['xcrun', 'simctl', 'ui', 'booted', 'appearance', parts[1]], capture_output=True, text=True)
             return self._json({'ok': r.returncode == 0, 'err': r.stderr[-200:]})
@@ -293,7 +296,7 @@ class H(BaseHTTPRequestHandler):
             step = max(1, len(body) // 20)
             for i in range(0, len(body), step):
                 self.wfile.write(body[i:i + step])
-                time.sleep(0.4 if name == 'contract.docx' else 0)
+                time.sleep(0.8 if name == 'contract.docx' else 0)
             return None
         if parts == ['api', 'file']:
             path = q.get('path', '')
@@ -312,16 +315,18 @@ class H(BaseHTTPRequestHandler):
             return self._json({'error': 'файла нет ни в папке чата, ни в master'}, 404)
         if len(parts) == 4 and parts[1] == 'tabs' and parts[3] == 'messages':
             items = items_of(parts[2])
+            held = {} if parts[2] != OLD else {'queue': [{'id': 'q1', 'text': 'Продолжи с того же места', 'failed': False}],
+                                               **({'paused': True} if BACK['on'] else {'archived': 'place'})}
             turns = int(q.get('turns') or 0) or len(items)
             if 'db' in q:
                 db = int(q['db'])
-                return self._json({'items': items[db:], 'queue': [], 'cursor': {'db': len(items), 'ph': 0}, 'more': False})
+                return self._json({'items': items[db:], 'queue': [], 'cursor': {'db': len(items), 'ph': 0}, 'more': False, **held})
             before = int(q['before']) if 'before' in q else None
             start, hi = page(items, turns, before)
             out = {'items': items[start:hi], 'first': {'db': start + 1, 'ts': items[start]['ts'] if items else ''},
                    'more': start > 0}
             if before is None:
-                out.update({'queue': [], 'cursor': {'db': len(items), 'ph': 0}})
+                out.update({'queue': [], 'cursor': {'db': len(items), 'ph': 0}, **held})
             return self._json(out)
         return self._json({'error': 'not found'}, 404)
 
@@ -342,6 +347,12 @@ class H(BaseHTTPRequestHandler):
                 if t['id'] == parts[2]:
                     v = json.loads(body)
                     t.update({'notify': v['on']} if parts[3] == 'notify' else {'title': v['title']})
+        if len(parts) == 4 and parts[3] == 'unarchive':
+            time.sleep(2)
+            if not json.loads(body).get('new'):
+                return self._json({'ok': False, 'ask': 'Ветки feature/old больше нет: её удалили или переименовали.'})
+            BACK['on'] = True
+            TABS.append(OLD_TAB)
         if self.path == '/api/new':
             NEW.update(at=time.time(), asked=0)
             return self._json({'ok': True, 'state': 'creating', 'id': '', 'key': 'k'})

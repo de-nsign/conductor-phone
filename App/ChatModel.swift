@@ -68,6 +68,9 @@ final class ChatModel {
     var rows: [Row] = []
     var queue: [QueueItem] = []
     var paused = false
+    var archived: String?
+    var restoring = false
+    var askBranch: String?
     var more = false
     var loaded = false
     var loadingEarlier = false
@@ -184,6 +187,16 @@ final class ChatModel {
         setQueue(r)
     }
 
+    func restore(newBranch: Bool = false) async {
+        guard let app, !restoring else { return }
+        restoring = true; defer { restoring = false }
+        do {
+            let r = try await app.api.act("/api/tabs/\(sid)/unarchive", ["new": newBranch], timeout: 200)
+            if let ask = r.s("ask") { askBranch = ask; return }
+            await app.loadTabs(); await poll()
+        } catch { app.alert = "Не вернулось: \(error.localizedDescription)" }
+    }
+
     func refresh() async {
         guard loaded else { await load(); return }
         for _ in 0..<250 where polling || loading { try? await Task.sleep(for: .milliseconds(40)) }
@@ -205,6 +218,8 @@ final class ChatModel {
         let list = r.a("queue").map { QueueItem(id: $0.s("id") ?? UUID().uuidString, text: $0.s("text") ?? "", failed: $0.b("failed")) }
         for it in list { app?.matchOut(sid, it.text) }
         if list != queue { queue = list; version += 1 }
+        let a = r.s("archived")
+        if a != archived { archived = a }
         let p = r.b("paused")
         if p != paused { paused = p }
     }

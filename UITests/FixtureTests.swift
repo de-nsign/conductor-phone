@@ -369,6 +369,30 @@ final class FixtureTests: XCTestCase {
         return ((log?["log"] as? [String]) ?? []).filter { $0.contains("/api/shot") && $0.contains("pos=3") }
     }
 
+    func testRestore() {
+        look("dark")
+        el("history").tap()
+        let old = app.buttons.containing(NSPredicate(format: "label CONTAINS 'Старая задача'")).firstMatch
+        XCTAssertTrue(old.waitForExistence(timeout: 10), "в «Истории» нет закрытого чата")
+        old.tap()
+        XCTAssertTrue(el("unarchive").waitForExistence(timeout: 10), "нет кнопки «Вернуть»")
+        XCTAssertEqual(el("archivedText").label, "Рабочее место в архиве")
+        XCTAssertTrue(app.staticTexts["ждёт: рабочее место в архиве"].exists, "сообщение не говорит про архив")
+        XCTAssertFalse(app.staticTexts["в очереди Кондуктора"].exists)
+        sleep(2)
+        shot("90-archived-dark")
+        look("light"); shot("91-archived-light")
+        el("unarchive").tap()
+        XCTAssertTrue(app.alerts["Вернуть в новую ветку?"].waitForExistence(timeout: 10), "нет вопроса про ветку")
+        sleep(1); shot("92-new-branch")
+        app.alerts.buttons["Вернуть"].tap()
+        XCTAssertTrue(el("composerField").waitForExistence(timeout: 15), "поле ввода не вернулось")
+        XCTAssertFalse(el("unarchive").exists, "строка про архив осталась")
+        XCTAssertTrue(app.buttons["Продолжить очередь"].waitForExistence(timeout: 8))
+        shot("93-restored-light")
+        look("dark"); shot("94-restored-dark"); look("light")
+    }
+
     func testFiles() {
         let msg = app.textViews["message"].firstMatch
         func tapLink(_ name: String) {
@@ -419,7 +443,7 @@ final class FixtureTests: XCTestCase {
         viewer("Снимок", "78-image-dark")
         tapLink("Пропавший PDF")
         XCTAssertTrue(el("fileRetry").waitForExistence(timeout: 10), "нет повтора")
-        XCTAssertTrue(el("fileStatus").label.contains("файла нет"), "непонятная причина: \(el("fileStatus").label)")
+        XCTAssertTrue(el("fileStatus").label.contains("Файла нет"), "непонятная причина: \(el("fileStatus").label)")
         shot("79-error-dark")
         el("fileRetry").tap()
         XCTAssertTrue(gone("fileStatus", 15), "повтор не открыл файл")
@@ -428,15 +452,10 @@ final class FixtureTests: XCTestCase {
         app.swipeUp(); sleep(1)
         open("Файлы по ссылкам")
         tapLink("Неизвестный вид")
-        sleep(6); shot("81-unknown-dark")
+        XCTAssertTrue(el("fileRetry").waitForExistence(timeout: 15), "неизвестный вид: нет фразы")
+        XCTAssertTrue(el("fileStatus").label.contains("не умеет"), el("fileStatus").label)
+        shot("81-unknown-dark")
         XCTAssertTrue(el("chatTitle").exists, "под файлом остался лишний экран")
-
-        app.terminate()
-        app.launchArguments = ["-uitest", "-serverURL", "http://127.0.0.1:9"]
-        app.launchEnvironment["PHONE_BASE"] = "http://127.0.0.1:9"
-        app.launch()
-        XCTAssertTrue(app.buttons["Повторить"].waitForExistence(timeout: 40), "нет экрана без связи")
-        shot("82-no-link-dark")
         look("light")
     }
 

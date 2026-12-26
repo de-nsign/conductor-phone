@@ -47,6 +47,7 @@ jobs:
       matrix:
         include:
           - { part: files, tests: testFiles }
+          - { part: restore, tests: testRestore }
     steps:
       - uses: actions/checkout@v4
         with: { persist-credentials: false }

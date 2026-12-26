@@ -151,11 +151,11 @@ final class API: @unchecked Sendable {
         return data
     }
 
-    func act(_ path: String, _ body: JSON, forever: Bool = false, onRetry: (@Sendable () -> Void)? = nil) async throws -> JSON {
+    func act(_ path: String, _ body: JSON, forever: Bool = false, timeout: TimeInterval = API.postTimeout, onRetry: (@Sendable () -> Void)? = nil) async throws -> JSON {
         var body = body
         if body["key"] == nil { body["key"] = API.newKey() }
         let sendable = body
-        return try await again(forever: forever, onRetry: onRetry) { try await self.post(path, sendable) }
+        return try await again(forever: forever, onRetry: onRetry) { try await self.post(path, sendable, timeout: timeout) }
     }
 
     func again<T>(forever: Bool = false, onRetry: (@Sendable () -> Void)? = nil, _ fn: () async throws -> T) async throws -> T {

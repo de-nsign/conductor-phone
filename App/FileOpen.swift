@@ -1,5 +1,6 @@
 import SwiftUI
 import QuickLook
+import UniformTypeIdentifiers
 
 struct FileOpen: Equatable {
     var ref: DocRef
@@ -10,8 +11,9 @@ struct FileOpen: Equatable {
 
     static let kinds: Set<String> = ["pdf", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "rtf", "pages", "numbers",
                                      "png", "jpg", "jpeg", "gif", "webp", "heic", "heif", "bmp", "tif", "tiff",
-                                     "mp4", "mov", "m4v", "webm", "mkv", "avi", "mp3", "m4a", "wav", "aac", "ogg", "flac",
-                                     "zip", "epub", "usdz"]
+                                     "mp4", "mov", "m4v", "mp3", "m4a", "wav", "aac", "flac", "zip", "usdz"]
+
+    static let foreign: Set<String> = ["webm", "mkv", "avi", "ogg", "epub", "7z", "rar", "dmg", "pkg", "bin", "db", "sqlite"]
 }
 
 extension DocRef {
@@ -25,7 +27,10 @@ extension DocRef {
         if !base.isEmpty { s += "&base=\(q(base))" }
         return s
     }
-    var viewed: Bool { FileOpen.kinds.contains((name as NSString).pathExtension.lowercased()) }
+    var viewed: Bool {
+        let ext = (name as NSString).pathExtension.lowercased()
+        return FileOpen.kinds.contains(ext) || FileOpen.foreign.contains(ext)
+    }
 }
 
 extension AppModel {
@@ -57,11 +62,14 @@ extension AppModel {
     }
 
     private static let pictures: Set<String> = ["png", "jpg", "jpeg", "gif", "webp", "heic", "heif", "bmp", "tif", "tiff"]
+
     private static func shows(_ url: URL) -> Bool {
+        let ext = url.pathExtension.lowercased()
+        guard FileOpen.kinds.contains(ext) || UTType(filenameExtension: ext)?.conforms(to: .text) == true else { return false }
         #if targetEnvironment(macCatalyst)
-        QLPreviewController.canPreviewItem(url as NSURL)
+        return QLPreviewController.canPreviewItem(url as NSURL)
         #else
-        QLPreviewController.canPreview(url as NSURL)
+        return QLPreviewController.canPreview(url as NSURL)
         #endif
     }
 
