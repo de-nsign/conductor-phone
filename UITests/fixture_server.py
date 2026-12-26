@@ -218,6 +218,13 @@ class H(BaseHTTPRequestHandler):
         if parts in (['voice', 'slow'], ['voice', 'fast'], ['voice', 'fail']):
             VOICE.update(slow=parts[1] == 'slow', fast=parts[1] == 'fast')
             return self._json({'ok': True})
+        if len(parts) == 2 and parts[0] == 'push':
+            t = next(x for x in TABS if x['id'] == parts[1])
+            note = {'aps': {'alert': {'title': t['title'], 'body': 'Раздел 11 проверен, всё сходится. Заголовки стали короче, повторы убраны.'},
+                            'sound': 'default', 'thread-id': t['id']}, 'sid': t['id'], 'ws': t['workspace_id']}
+            r = subprocess.run(['xcrun', 'simctl', 'push', 'booted', 'com.personal.ConductorPhone', '-'], input=json.dumps(note),
+                               capture_output=True, text=True)
+            return self._json({'ok': r.returncode == 0, 'err': r.stderr[-200:]})
         if len(parts) == 2 and parts[0] == 'build':
             APP['build'] = int(parts[1])
             return self._json({'ok': True})
@@ -266,6 +273,12 @@ class H(BaseHTTPRequestHandler):
                 return self._json({'text': 'Проверка голоса'})
             return self._json({'error': 'расшифровка не вышла'}, 500) if n == 0 else self._json({'text': 'Проверка голоса'})
         LOG.append('POST ' + self.path + ' ' + body[:300])
+        parts = [p for p in self.path.split('/') if p]
+        if len(parts) == 4 and parts[1] == 'tabs' and parts[3] in ('notify', 'title'):
+            for t in TABS:
+                if t['id'] == parts[2]:
+                    v = json.loads(body)
+                    t.update({'notify': v['on']} if parts[3] == 'notify' else {'title': v['title']})
         if self.path == '/api/new':
             NEW.update(at=time.time(), asked=0)
             return self._json({'ok': True, 'state': 'creating', 'id': '', 'key': 'k'})

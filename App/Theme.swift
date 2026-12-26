@@ -18,6 +18,7 @@ enum Theme {
     static let yellow = duo(0xB89900, 0xF7CC1D)
     static let red = duo(0xDC2828, 0xF25C54)
     static let purple = Color(hex: 0x707CF7)
+    static let orange = Color(hex: 0xFF9500)
     static let idle = duo(0xA5A09C, 0x5A5A5A)
 
     static let solid = duo(0x2C2826, 0xFFFFFF), onSolid = duo(0xFFFFFF, 0x000000)

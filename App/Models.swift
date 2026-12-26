@@ -33,6 +33,7 @@ struct Tab: Identifiable, Equatable, Hashable {
     var repo: String; var agent: String; var question: [Question]?
     var running: Bool; var queued: Int; var archived: Bool; var fast: Bool
     var tasks: [BgTask]
+    var notify: Bool
 
     init(_ j: JSON) {
         id = j.s("id") ?? ""; title = j.s("title") ?? "Untitled"; status = j.s("status") ?? "idle"
@@ -41,14 +42,14 @@ struct Tab: Identifiable, Equatable, Hashable {
         branch = j.s("branch"); repo = j.s("repo") ?? ""; agent = j.s("agent") ?? "claude"
         let qs = j.a("question").map(Question.init); question = qs.isEmpty ? nil : qs
         let p = j.o("phone") ?? [:]; running = p.b("running"); queued = p.i("queued") ?? 0
-        archived = j.b("archived"); fast = j.b("fast"); tasks = j.a("tasks").map(BgTask.init)
+        archived = j.b("archived"); fast = j.b("fast"); tasks = j.a("tasks").map(BgTask.init); notify = j.b("notify")
     }
 
     static func == (a: Tab, b: Tab) -> Bool {
         a.id == b.id && a.title == b.title && a.status == b.status && a.model == b.model && a.effort == b.effort
             && a.unread == b.unread && a.lastAt == b.lastAt && a.endAt == b.endAt && a.workspaceId == b.workspaceId
             && a.branch == b.branch && a.repo == b.repo && a.question == b.question && a.running == b.running
-            && a.queued == b.queued && a.fast == b.fast && a.tasks == b.tasks
+            && a.queued == b.queued && a.fast == b.fast && a.tasks == b.tasks && a.notify == b.notify
     }
     func hash(into h: inout Hasher) { h.combine(id) }
 

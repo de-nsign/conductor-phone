@@ -2,6 +2,7 @@ import SwiftUI
 
 @main
 struct ConductorPhoneApp: App {
+    @UIApplicationDelegateAdaptor(Push.self) private var push
     @State private var model = AppModel()
     @Environment(\.scenePhase) private var phase
 
@@ -14,6 +15,7 @@ struct ConductorPhoneApp: App {
                 .tint(Theme.text)
                 .onOpenURL { model.openExternal($0) }
                 .onChange(of: phase, initial: true) { _, p in
+                    Push.attach(model)
                     if p == .active { model.start() } else if p == .background { model.stop() }
                 }
         }

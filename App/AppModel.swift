@@ -49,6 +49,8 @@ final class AppModel {
     var asks: [String: AskState] = [:]
 
     private(set) var seen: [String: String]
+    private(set) var marked: Set<String>
+    private var edits: [String: TabEdit] = [:]
     private(set) var drafts: [String: String]
     private var chats: [String: ChatModel] = [:]
     private var fails = 0
@@ -62,6 +64,7 @@ final class AppModel {
     init() {
         let d = UserDefaults.standard
         seen = (d.dictionary(forKey: "phone.seen") as? [String: String]) ?? [:]
+        marked = Set(d.stringArray(forKey: "phone.marked") ?? [])
         drafts = (d.dictionary(forKey: "phone.drafts") as? [String: String]) ?? [:]
         if let data = d.data(forKey: "phone.outbox"), let v = try? JSONDecoder().decode([Outgoing].self, from: data) { out = v }
         if let data = try? Data(contentsOf: Self.modelsFile), let r = (try? JSONSerialization.jsonObject(with: data)) as? JSON { setModels(r) }
@@ -181,7 +184,7 @@ final class AppModel {
         if api.base == nil, !(await connect()) { loaded = true; return }
         do {
             let r = try await api.get("/api/tabs")
-            let fresh = r.a("tabs").map(Tab.init)
+            let fresh = r.a("tabs").map(Tab.init).map(edited)
             if fresh != tabs { tabs = fresh }
             let warn = r.s("ui") ?? ""
             if warn != uiWarn { uiWarn = warn }
@@ -250,11 +253,22 @@ final class AppModel {
     func dropChat(_ sid: String) { chats[sid] = nil }
 
     func isUnread(_ t: Tab) -> Bool {
+        if marked.contains(t.id) { return true }
         guard t.unread, let end = t.endAt else { return false }
         if let s = seen[t.id], end <= s { return false }
         return true
     }
+    func setUnread(_ t: Tab, _ on: Bool) {
+        if on { mark(t.id, true) } else { markSeen(t.id) }
+    }
+    private func mark(_ sid: String, _ on: Bool) {
+        guard marked.contains(sid) != on else { return }
+        if on { marked.insert(sid) } else { marked.remove(sid) }
+        let open = Set(tabs.map(\.id))
+        UserDefaults.standard.set(marked.filter { open.contains($0) }, forKey: "phone.marked")
+    }
     func markSeen(_ sid: String) {
+        mark(sid, false)
         guard let t = tab(sid), let last = t.lastAt, seen[sid] != last else { return }
         seen[sid] = last
         let open = Set(tabs.map(\.id))
@@ -269,6 +283,71 @@ final class AppModel {
     }
     func addDraft(_ key: String, _ text: String) {
         setDraft(key, [draft(key), text].filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty }.joined(separator: " "))
+    }
+
+    private func edited(_ t: Tab) -> Tab {
+        guard let e = edits[t.id] else { return t }
+        var t = t
+        if let v = e.title { t.title = v }
+        if let v = e.notify { t.notify = v }
+        return t
+    }
+    private func edit(_ sid: String, _ change: (inout TabEdit) -> Void) {
+        var e = edits[sid] ?? TabEdit()
+        change(&e)
+        edits[sid] = e
+        if let i = tabs.firstIndex(where: { $0.id == sid }) { tabs[i] = edited(tabs[i]) }
+    }
+
+    private func change(_ t: Tab, _ path: String, _ body: JSON, fail: String, _ apply: @escaping (inout TabEdit) -> Void,
+                        done: @escaping (JSON) -> Void = { _ in }) {
+        let id = UUID()
+        edit(t.id) { apply(&$0); $0.id = id }
+        Task {
+            do {
+                done(try await api.act("/api/tabs/\(t.id)/\(path)", body))
+                try? await Task.sleep(for: .seconds(8))
+            } catch { alert = "\(fail): \(error.localizedDescription)" }
+            if edits[t.id]?.id == id { edits[t.id] = nil }
+            await loadTabs()
+        }
+    }
+
+    func rename(_ t: Tab, _ raw: String) {
+        let name = raw.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        guard !name.isEmpty, name != t.title else { return }
+        change(t, "title", ["title": name], fail: "Не переименовалась «\(t.title)»", { $0.title = name })
+    }
+
+    func setNotify(_ t: Tab, _ on: Bool) {
+        Task {
+            if on, !(await Push.allow()) {
+                alert = "Уведомления запрещены. Включи их: Настройки iPhone → Уведомления → Кондуктор."
+                return
+            }
+            change(t, "notify", ["on": on], fail: "Уведомление не \(on ? "включилось" : "выключилось")", { $0.notify = on }) { r in
+                if let why = r.s("why"), !why.isEmpty { self.alert = why }
+            }
+        }
+    }
+
+    func stopAgent(_ t: Tab) {
+        Task {
+            do { _ = try await api.act("/api/tabs/\(t.id)/stop", [:]) } catch { alert = "Не остановилось: \(error.localizedDescription)" }
+            await loadTabs()
+        }
+    }
+
+    func openPushed(sid: String, ws: String) {
+        showLimits = false; showSettings = false; image = nil
+        if path.last == .chat(sid) { return }
+        path = []
+        if tab(sid) != nil { path = [.chat(sid)]; return }
+        Task {
+            await loadTabs()
+            guard path.isEmpty else { return }
+            openChatLink(sid: sid, ws: ws)
+        }
     }
 
     func close(_ t: Tab) {
@@ -435,5 +514,7 @@ final class AppModel {
         path.append(.chat(sid))
     }
 }
+
+struct TabEdit { var id = UUID(); var title: String?; var notify: Bool? }
 
 struct ImageRef: Identifiable { var src: String; var alt: String; var id: String { src } }

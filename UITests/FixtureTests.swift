@@ -62,6 +62,91 @@ final class FixtureTests: XCTestCase {
         XCTAssertTrue(app.buttons["Архив"].waitForExistence(timeout: 3), "нет кнопки архива")
     }
 
+    func allowPush() {
+        let ask = XCUIApplication(bundleIdentifier: "com.apple.springboard").alerts.firstMatch
+        guard ask.waitForExistence(timeout: 8) else { return }
+        shot("51-push-permission")
+        ask.buttons.element(boundBy: ask.buttons.count - 1).tap()
+    }
+
+    func testTabMenu() {
+        let title = "Письмо поставщику"
+        let row = el("tab-\(title)")
+        XCTAssertTrue(row.waitForExistence(timeout: 20))
+        XCTAssertFalse(row.label.contains("уведомления включены"))
+        row.swipeLeft()
+        XCTAssertTrue(app.buttons["Включить уведомления"].waitForExistence(timeout: 3), "нет колокольчика рядом с архивом")
+        XCTAssertTrue(app.buttons["Архив"].exists, "архив пропал")
+        shot("50-swipe-bell")
+        app.buttons["Включить уведомления"].tap()
+        allowPush()
+        sleep(6)
+        XCTAssertTrue(row.label.contains("уведомления включены"), "в строке нет колокольчика: \(row.label)")
+        shot("52-row-bell")
+        XCTAssertTrue(get("/api/log").contains("/notify"), "Мак не узнал про колокольчик")
+        app.terminate(); app.launch()
+        XCTAssertTrue(row.waitForExistence(timeout: 20)); sleep(4)
+        XCTAssertTrue(row.label.contains("уведомления включены"), "после перезапуска колокольчик пропал")
+
+        row.press(forDuration: 1.2)
+        XCTAssertTrue(app.buttons["Выключить уведомления"].waitForExistence(timeout: 5), "нет меню по долгому нажатию")
+        for b in ["Переименовать", "Отметить непрочитанной", "Архивировать"] { XCTAssertTrue(app.buttons[b].exists, "в меню нет «\(b)»") }
+        XCTAssertFalse(app.buttons["Остановить агента"].exists, "у свободной вкладки нечего останавливать")
+        sleep(1)
+        shot("53-menu")
+        app.buttons["Отметить непрочитанной"].tap()
+        sleep(1)
+        XCTAssertTrue(row.label.contains("непрочитано"), "не отметилась непрочитанной: \(row.label)")
+
+        row.press(forDuration: 1.2)
+        app.buttons["Выключить уведомления"].tap()
+        sleep(6)
+        XCTAssertFalse(row.label.contains("уведомления включены"), "колокольчик не выключился")
+
+        row.press(forDuration: 1.2)
+        app.buttons["Переименовать"].tap()
+        let field = app.alerts.textFields.firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: 5), "нет поля имени")
+        XCTAssertEqual(field.value as? String, title, "в поле не прежнее имя")
+        sleep(1)
+        field.typeText(" и ответ")
+        shot("54-rename")
+        app.alerts.buttons["Сохранить"].tap()
+        XCTAssertTrue(el("tab-\(title) и ответ").waitForExistence(timeout: 5), "имя не сменилось")
+        sleep(8)
+        XCTAssertTrue(el("tab-\(title) и ответ").exists, "имя вернулось к старому")
+        shot("55-renamed")
+
+        el("tab-Проверка разделов: ход идёт").press(forDuration: 1.2)
+        XCTAssertTrue(app.buttons["Остановить агента"].waitForExistence(timeout: 5), "работающего агента не остановить из меню")
+        sleep(1)
+        shot("56-menu-working")
+        app.buttons["Остановить агента"].tap()
+        XCTAssertTrue(app.buttons["Остановить"].waitForExistence(timeout: 5), "остановка без вопроса")
+        shot("57-stop-question")
+    }
+
+    func testPush() {
+        let home = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+        let title = "Проверка разделов: всё готово", sid = "b0000000-0000-4000-8000-000000000001"
+        el("tab-\(title)").swipeLeft()
+        app.buttons["Включить уведомления"].tap()
+        allowPush()
+        sleep(5)
+        app.terminate()
+        sleep(2)
+        let r = get("/push/\(sid)")
+        XCTAssertTrue(r.contains("true"), "симулятор не принял уведомление: \(r)")
+        let note = home.otherElements["NotificationShortLookView"].firstMatch
+        XCTAssertTrue(note.waitForExistence(timeout: 10), "уведомления нет на экране")
+        shot("58-push")
+        note.tap()
+        XCTAssertTrue(el("chatTitle").waitForExistence(timeout: 25), "нажатие не открыло чат")
+        XCTAssertTrue(el("chatTitle").label.contains(title), "открылась не та вкладка: \(el("chatTitle").label)")
+        sleep(2)
+        shot("59-push-opened")
+    }
+
     func testDoneChat() {
         open("Проверка разделов: всё готово")
         shot("03-chat-done-bottom")

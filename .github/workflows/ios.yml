@@ -53,6 +53,7 @@ jobs:
           - { part: text, tests: testWholeTextAndPlus testList testNewCreates }
           - { part: rest, tests: testLiveChat testNewChat }
           - { part: look, tests: testLight }
+          - { part: menu, tests: testTabMenu testPush }
           - { part: pics, tests: testPictures testModelSheet testPullUp }
     steps:
       - uses: actions/checkout@v4

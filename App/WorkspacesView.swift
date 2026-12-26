@@ -5,6 +5,9 @@ struct RepoGroup: Identifiable { var id: String; var tabs: [Tab] }
 struct WorkspacesView: View {
     @Environment(AppModel.self) private var model
     @State private var search = ""
+    @State private var renaming: Tab?
+    @State private var name = ""
+    @State private var stopping: Tab?
 
     static func isOrch(_ t: Tab) -> Bool { t.title.range(of: "оркестратор", options: .caseInsensitive) != nil }
 
@@ -53,10 +56,16 @@ struct WorkspacesView: View {
                     .plainRow()
                 ForEach(repo.tabs) { t in
                     TabRow(tab: t, context: "")
+                        .contextMenu { menu(t) }
                         .plainRow()
                         .swipeActions(edge: .trailing, allowsFullSwipe: false) {
                             Button { model.close(t) } label: { Image(systemName: "archivebox.fill").accessibilityLabel("Архив") }
                                 .tint(Theme.purple)
+                            Button { model.setNotify(t, !t.notify) } label: {
+                                Image(systemName: t.notify ? "bell.slash.fill" : "bell.fill")
+                                    .accessibilityLabel(t.notify ? "Выключить уведомления" : "Включить уведомления")
+                            }
+                            .tint(Theme.orange)
                         }
                 }
             }
@@ -67,6 +76,15 @@ struct WorkspacesView: View {
         .background(Theme.bg)
         .contentMargins(.bottom, 12, for: .scrollContent)
         .refreshable { await model.loadTabs(); await model.loadWorkspaces() }
+        .alert("Переименовать", isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } }), presenting: renaming) { t in
+            TextField("Имя вкладки", text: $name).accessibilityIdentifier("renameField")
+            Button("Отмена", role: .cancel) {}
+            Button("Сохранить") { model.rename(t, name) }
+        }
+        .confirmationDialog("Остановить агента в этой вкладке?", isPresented: Binding(get: { stopping != nil }, set: { if !$0 { stopping = nil } }),
+                            titleVisibility: .visible, presenting: stopping) { t in
+            Button("Остановить", role: .destructive) { model.stopAgent(t) }
+        }
         .navigationTitle("Workspaces")
         .navigationBarTitleDisplayMode(.large)
         .searchable(text: $search, prompt: "Search")
@@ -91,6 +109,20 @@ struct WorkspacesView: View {
                     .accessibilityLabel("Новый чат").accessibilityIdentifier("newChat")
             }
         }
+    }
+
+    @ViewBuilder private func menu(_ t: Tab) -> some View {
+        Button { model.setNotify(t, !t.notify) } label: {
+            Label(t.notify ? "Выключить уведомления" : "Включить уведомления", systemImage: t.notify ? "bell.slash" : "bell")
+        }
+        Button { name = t.title; renaming = t } label: { Label("Переименовать", systemImage: "pencil") }
+        let unread = model.isUnread(t)
+        Button { model.setUnread(t, !unread) } label: {
+            Label(unread ? "Отметить прочитанной" : "Отметить непрочитанной", systemImage: unread ? "envelope.open" : "envelope.badge")
+        }
+        if t.canStop { Button { stopping = t } label: { Label("Остановить агента", systemImage: "stop.circle") } }
+        Divider()
+        Button(role: .destructive) { model.close(t) } label: { Label("Архивировать", systemImage: "archivebox") }
     }
 }
 
@@ -118,6 +150,9 @@ struct TabRow: View {
                 }
                 Spacer(minLength: 8)
                 HStack(spacing: 6) {
+                    if tab.notify {
+                        Image(systemName: "bell.fill").font(.system(size: 12)).foregroundStyle(Theme.orange).accessibilityLabel("уведомления включены")
+                    }
                     if model.isUnread(tab) { Circle().fill(Theme.link).frame(width: 8, height: 8).accessibilityLabel("непрочитано") }
                     TimelineView(.periodic(from: .now, by: 30)) { c in
                         Text(Fmt.ago(tab.lastAt, now: c.date)).font(.ui(15)).foregroundStyle(Theme.dim)
