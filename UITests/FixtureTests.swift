@@ -143,7 +143,9 @@ final class FixtureTests: XCTestCase {
             if note.waitForExistence(timeout: 20) { break }
         }
         XCTAssertTrue(note.exists, "уведомления нет на экране")
+        sleep(1)
         shot("58-push")
+        if !note.exists { _ = get("/push/\(sid)"); XCTAssertTrue(note.waitForExistence(timeout: 20), "второе уведомление не пришло") }
         note.tap()
         XCTAssertTrue(el("chatTitle").waitForExistence(timeout: 25), "нажатие не открыло чат")
         XCTAssertTrue(el("chatTitle").label.contains(title), "открылась не та вкладка: \(el("chatTitle").label)")

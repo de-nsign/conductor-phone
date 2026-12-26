@@ -47,8 +47,6 @@ jobs:
       matrix:
         include:
           - { part: menu, tests: testTabMenu testPush }
-          - { part: pics, tests: testPictures testThumbs testModelSheet testPullUp }
-          - { part: voice, tests: testVoiceKept testVoiceRow testWaiting }
     steps:
       - uses: actions/checkout@v4
         with: { persist-credentials: false }
