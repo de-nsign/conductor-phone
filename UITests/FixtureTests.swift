@@ -372,13 +372,20 @@ final class FixtureTests: XCTestCase {
     func testRestore() {
         look("dark")
         el("history").tap()
-        let old = app.buttons.containing(NSPredicate(format: "label CONTAINS 'Старая задача'")).firstMatch
-        XCTAssertTrue(old.waitForExistence(timeout: 10), "в «Истории» нет закрытого чата")
-        old.tap()
-        XCTAssertTrue(el("unarchive").waitForExistence(timeout: 10), "нет кнопки «Вернуть»")
-        XCTAssertEqual(el("archivedText").label, "Рабочее место в архиве")
+        let shelf = app.buttons.containing(NSPredicate(format: "label CONTAINS 'Место на полке'")).firstMatch
+        XCTAssertTrue(shelf.waitForExistence(timeout: 10), "в «Истории» нет закрытого чата")
+        shelf.tap()
+        XCTAssertTrue(el("archivedText").waitForExistence(timeout: 10), "нет строки про архив")
+        XCTAssertTrue(el("archivedText").label.contains("Рабочее место в архиве"))
+        XCTAssertFalse(el("unarchive").exists, "кнопка, которая не сработает")
         XCTAssertTrue(app.staticTexts["ждёт: рабочее место в архиве"].exists, "сообщение не говорит про архив")
         XCTAssertFalse(app.staticTexts["в очереди Кондуктора"].exists)
+        sleep(2); shot("88-place-dark"); look("light"); shot("89-place-light"); look("dark"); back()
+        let old = app.buttons.containing(NSPredicate(format: "label CONTAINS 'Старая задача'")).firstMatch
+        XCTAssertTrue(old.waitForExistence(timeout: 10))
+        old.tap()
+        XCTAssertTrue(el("unarchive").waitForExistence(timeout: 10), "нет кнопки «Вернуть»")
+        XCTAssertEqual(el("archivedText").label, "Чат закрыт")
         sleep(2)
         shot("90-archived-dark")
         look("light"); shot("91-archived-light")

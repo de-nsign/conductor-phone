@@ -131,21 +131,23 @@ struct ArchivedBar: View {
     var body: some View {
         HStack(spacing: 10) {
             Image(systemName: "archivebox").font(.system(size: 16)).foregroundStyle(Theme.dim)
-            Text(chat.archived == "place" ? "Рабочее место в архиве" : "Чат закрыт")
+            Text(chat.archived != "place" ? "Чат закрыт" : chat.canRestore ? "Рабочее место в архиве" : "Рабочее место в архиве. Вернуть его пока можно только на Маке")
                 .font(.ui(15)).foregroundStyle(Theme.text).lineLimit(2).fixedSize(horizontal: false, vertical: true)
                 .accessibilityIdentifier("archivedText")
             Spacer(minLength: 4)
-            Button { Task { await chat.restore() } } label: {
-                ZStack {
-                    Text("Вернуть").font(.ui(15, .semibold)).foregroundStyle(Theme.onSolid).opacity(chat.restoring ? 0 : 1)
-                    if chat.restoring { ProgressView().tint(Theme.onSolid) }
+            if chat.canRestore {
+                Button { Task { await chat.restore() } } label: {
+                    ZStack {
+                        Text("Вернуть").font(.ui(15, .semibold)).foregroundStyle(Theme.onSolid).opacity(chat.restoring ? 0 : 1)
+                        if chat.restoring { ProgressView().tint(Theme.onSolid) }
+                    }
+                    .padding(.horizontal, 18).frame(height: 40).background(Theme.solid, in: .capsule).contentShape(.capsule)
                 }
-                .padding(.horizontal, 18).frame(height: 40).background(Theme.solid, in: .capsule).contentShape(.capsule)
+                .buttonStyle(.plain).disabled(chat.restoring)
+                .accessibilityLabel(chat.restoring ? "Возвращаю" : "Вернуть").accessibilityIdentifier("unarchive")
             }
-            .buttonStyle(.plain).disabled(chat.restoring)
-            .accessibilityLabel(chat.restoring ? "Возвращаю" : "Вернуть").accessibilityIdentifier("unarchive")
         }
-        .padding(.leading, 18).padding(.trailing, 8).padding(.vertical, 8)
+        .padding(.leading, 18).padding(.trailing, chat.canRestore ? 8 : 18).padding(.vertical, chat.canRestore ? 8 : 14)
         .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 28, style: .continuous))
         .alert("Вернуть в новую ветку?", isPresented: Binding(get: { chat.askBranch != nil }, set: { if !$0 { chat.askBranch = nil } })) {
             Button("Отмена", role: .cancel) {}

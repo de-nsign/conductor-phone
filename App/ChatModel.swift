@@ -69,6 +69,7 @@ final class ChatModel {
     var queue: [QueueItem] = []
     var paused = false
     var archived: String?
+    var canRestore = false
     var restoring = false
     var askBranch: String?
     var more = false
@@ -220,6 +221,7 @@ final class ChatModel {
         if list != queue { queue = list; version += 1 }
         let a = r.s("archived")
         if a != archived { archived = a }
+        if canRestore != r.b("can_restore") { canRestore = r.b("can_restore") }
         let p = r.b("paused")
         if p != paused { paused = p }
     }

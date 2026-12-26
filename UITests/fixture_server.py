@@ -192,6 +192,8 @@ def docx():
 
 RAW = {'contract.pdf': pdf(), 'contract.docx': docx(), 'later.pdf': pdf(), 'dump.bin': b'\0\1\2' * 500}
 LATER = {'n': 0}
+SHELF = 'b0000000-0000-4000-8000-000000000013'
+SHELF_TAB = tab(SHELF, 'Место на полке', 'app', 'ws-shelf-001')
 OLD_TAB = tab(OLD, 'Старая задача', 'app', 'ws-old-0001')
 BACK = {'on': False}
 FILES = {'phone/README.md': '# Кондуктор с телефона\n\nВкладки Кондуктора на iPhone: список, переписка, отправка текстом, '
@@ -254,7 +256,7 @@ class H(BaseHTTPRequestHandler):
             return self._json({'workspaces': [{'id': t['workspace_id'], 'name': t['title'], 'branch': t['branch'],
                                                'repo': t['repo'], 'model': t['model'], 'effort': t['effort']} for t in TABS]})
         if parts == ['api', 'archive']:
-            return self._json({'chats': [{**OLD_TAB, 'archived': True}] if not BACK['on'] else [], 'more': False})
+            return self._json({'chats': [{**t, 'archived': True} for t in ([SHELF_TAB] if BACK['on'] else [OLD_TAB, SHELF_TAB])], 'more': False})
         if parts in (['look', 'light'], ['look', 'dark']):
             r = subprocess.run(['xcrun', 'simctl', 'ui', 'booted', 'appearance', parts[1]], capture_output=True, text=True)
             return self._json({'ok': r.returncode == 0, 'err': r.stderr[-200:]})
@@ -316,7 +318,9 @@ class H(BaseHTTPRequestHandler):
         if len(parts) == 4 and parts[1] == 'tabs' and parts[3] == 'messages':
             items = items_of(parts[2])
             held = {} if parts[2] != OLD else {'queue': [{'id': 'q1', 'text': 'Продолжи с того же места', 'failed': False}],
-                                               **({'paused': True} if BACK['on'] else {'archived': 'place'})}
+                                               **({'paused': True} if BACK['on'] else {'archived': 'chat', 'can_restore': True})}
+            if parts[2] == SHELF:
+                held = {'archived': 'place', 'can_restore': False, 'queue': [{'id': 'q2', 'text': 'Продолжи с того же места', 'failed': False}]}
             turns = int(q.get('turns') or 0) or len(items)
             if 'db' in q:
                 db = int(q['db'])
