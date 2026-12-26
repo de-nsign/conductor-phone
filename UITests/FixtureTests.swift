@@ -55,7 +55,7 @@ final class FixtureTests: XCTestCase {
         sleep(2)
         shot("01-list")
 
-        let row = el("tab-Список задач на неделю")
+        let row = el("tab-Выделение текста")
         row.swipeLeft()
         sleep(1)
         shot("02-archive-swipe")
@@ -129,7 +129,9 @@ final class FixtureTests: XCTestCase {
     func testPush() {
         let home = XCUIApplication(bundleIdentifier: "com.apple.springboard")
         let title = "Проверка разделов: всё готово", sid = "b0000000-0000-4000-8000-000000000001"
-        el("tab-\(title)").swipeLeft()
+        for _ in 0..<3 where !app.buttons["Включить уведомления"].exists {
+            sleep(3); el("tab-\(title)").swipeLeft(); sleep(1)
+        }
         app.buttons["Включить уведомления"].tap()
         allowPush()
         sleep(5)

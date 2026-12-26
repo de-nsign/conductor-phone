@@ -265,7 +265,7 @@ final class AppModel {
         guard marked.contains(sid) != on else { return }
         if on { marked.insert(sid) } else { marked.remove(sid) }
         let open = Set(tabs.map(\.id))
-        UserDefaults.standard.set(marked.filter { open.contains($0) }, forKey: "phone.marked")
+        UserDefaults.standard.set(Array(marked.filter { open.contains($0) }), forKey: "phone.marked")
     }
     func markSeen(_ sid: String) {
         mark(sid, false)
