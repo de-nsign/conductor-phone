@@ -383,11 +383,12 @@ final class FixtureTests: XCTestCase {
             while Date() < until, el("composerField").isHittable || el("fileStatus").exists { usleep(300_000) }
             XCTAssertFalse(el("composerField").isHittable, "\(name): просмотр не открылся")
             XCTAssertFalse(app.buttons["Открыть файл"].exists, "\(name): остался экран с кнопкой")
-            sleep(4)
+            sleep(name.contains("Word") ? 12 : 4)
             shot(snap)
+            XCTAssertTrue(el("QLOverlayDefaultActionButtonAccessibilityIdentifier").exists || el("shareImage").exists, "\(name): нет «Поделиться»")
             print("просмотр \(name): " + app.buttons.allElementsBoundByIndex.map { "\($0.label)|\($0.identifier)" }.joined(separator: "; "))
-            let close = ["Done", "Close", "Готово", "Закрыть"].map { app.buttons[$0].firstMatch }.first { $0.exists && $0.isHittable }
-            if let close { close.tap() } else { app.coordinate(withNormalizedOffset: CGVector(dx: 0.91, dy: 0.097)).tap() }
+            let close = ["QLOverlayDoneButtonAccessibilityIdentifier", "Закрыть"].map { app.buttons[$0].firstMatch }.first { $0.exists && $0.isHittable }
+            if let close { close.tap() } else { XCTFail("\(name): нет крестика") }
             sleep(2)
             XCTAssertTrue(el("chatTitle").exists && el("composerField").isHittable, "\(name): крестик не вернул в чат")
             XCTAssertEqual(msg.frame.minY, y, accuracy: 2, "\(name): лента уехала")

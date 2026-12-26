@@ -523,4 +523,4 @@ final class AppModel {
 
 struct TabEdit { var id = UUID(); var title: String?; var notify: Bool? }
 
-struct ImageRef: Identifiable { var src: String; var alt: String; var id: String { src } }
+struct ImageRef: Identifiable { var src: String; var alt: String; var local: URL? = nil; var id: String { src } }

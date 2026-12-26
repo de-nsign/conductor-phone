@@ -44,7 +44,10 @@ extension AppModel {
                 }
                 lastFile = url
                 try Task.checkCancellation()
-                if Self.shows(url) { file = nil; preview = url }
+
+                if Self.pictures.contains(url.pathExtension.lowercased()), UIImage(contentsOfFile: url.path) != nil {
+                    file = nil; image = ImageRef(src: url.path, alt: name, local: url)
+                } else if Self.shows(url) { file = nil; preview = url }
                 else { file?.local = url; file?.error = "iPhone не умеет показывать такой файл" }
             } catch {
                 if Task.isCancelled || error is CancellationError { return }
@@ -53,6 +56,7 @@ extension AppModel {
         }
     }
 
+    private static let pictures: Set<String> = ["png", "jpg", "jpeg", "gif", "webp", "heic", "heif", "bmp", "tif", "tiff"]
     private static func shows(_ url: URL) -> Bool {
         #if targetEnvironment(macCatalyst)
         QLPreviewController.canPreviewItem(url as NSURL)

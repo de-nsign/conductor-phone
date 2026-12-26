@@ -1,4 +1,3 @@
-import io
 import json
 import os
 import struct
@@ -6,7 +5,6 @@ import subprocess
 import sys
 import threading
 import time
-import zipfile
 import zlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
@@ -188,18 +186,8 @@ def pdf():
     return (out + f'trailer\n<< /Size {len(objs) + 1} /Root 1 0 R >>\nstartxref\n{ref}\n%%EOF\n').encode()
 
 def docx():
-    head = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
-    pack = 'http://schemas.openxmlformats.org/package/2006/'
-    office = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument'
-    word = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml'
-    text = ''.join(f'<w:p><w:r><w:t>{s}</w:t></w:r></w:p>' for s in ('Договор', '1. Услуги', '2. Оплата', '3. Сроки'))
-    out = io.BytesIO()
-    with zipfile.ZipFile(out, 'w') as z:
-        z.writestr('[Content_Types].xml', f'{head}<Types xmlns="{pack}content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="bin" ContentType="application/octet-stream"/><Override PartName="/word/document.xml" ContentType="{word}"/></Types>')
-        z.writestr('_rels/.rels', f'{head}<Relationships xmlns="{pack}relationships"><Relationship Id="rId1" Type="{office}" Target="word/document.xml"/></Relationships>')
-        z.writestr('word/document.xml', f'{head}<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>{text}</w:body></w:document>')
-        z.writestr('word/pad.bin', os.urandom(3000000))
-    return out.getvalue()
+    text = '<meta charset="utf-8"><h1>Договор</h1><p>1. Услуги</p><p>2. Оплата</p><p>3. Сроки</p>'
+    return subprocess.run(['textutil', '-stdin', '-format', 'html', '-convert', 'docx', '-stdout'], input=text.encode(), capture_output=True).stdout
 
 RAW = {'contract.pdf': pdf(), 'contract.docx': docx(), 'later.pdf': pdf(), 'dump.bin': b'\0\1\2' * 500}
 LATER = {'n': 0}

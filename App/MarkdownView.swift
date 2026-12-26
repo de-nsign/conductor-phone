@@ -232,11 +232,21 @@ struct ImageViewer: View {
             else { Text(note).font(.ui(15)).foregroundStyle(Theme.dim).frame(maxWidth: .infinity, maxHeight: .infinity) }
             GlassCircle(icon: "xmark") { dismiss() }.padding(.trailing, 16).padding(.top, 8)
                 .accessibilityLabel("Закрыть")
+            if let local = ref.local {
+                ShareLink(item: local) {
+                    Image(systemName: "square.and.arrow.up").font(.system(size: 17, weight: .medium)).foregroundStyle(Theme.text).frame(width: 44, height: 44)
+                }
+                .glassEffect(.regular.interactive(), in: .circle)
+                .accessibilityLabel("Поделиться").accessibilityIdentifier("shareImage")
+                .padding(.trailing, 16).padding(.bottom, 8)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
+            }
         }
         .presentationBackground(.clear)
         .environment(\.colorScheme, .dark)
         .task {
-            image = await ImageStore.load(model.api, src: ref.src, width: nil)
+            if let local = ref.local { image = UIImage(contentsOfFile: local.path) }
+            else { image = await ImageStore.load(model.api, src: ref.src, width: nil) }
             if image == nil { note = "Картинка не открылась" }
         }
     }
