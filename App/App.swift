@@ -1,4 +1,5 @@
 import SwiftUI
+import QuickLook
 
 @main
 struct ConductorPhoneApp: App {
@@ -44,6 +45,8 @@ struct RootView: View {
             if showUpdate, let u = model.update { UpdatePopup(build: u.build).transition(.move(edge: .bottom).combined(with: .opacity)) }
         }
         .animation(.snappy(duration: 0.35), value: showUpdate)
+        .overlay { if let f = model.file { FileCard(file: f) } }
+        .quickLookPreview($model.preview)
         .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in keyboard = true }
         .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in keyboard = false }
         .sheet(isPresented: $model.showLimits) { LimitsSheet() }

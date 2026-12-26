@@ -1,3 +1,4 @@
+import io
 import json
 import os
 import struct
@@ -5,6 +6,7 @@ import subprocess
 import sys
 import threading
 import time
+import zipfile
 import zlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
@@ -17,6 +19,7 @@ TABLES = 'b0000000-0000-4000-8000-000000000008'
 LONGASK = 'b0000000-0000-4000-8000-000000000009'
 PICS = 'b0000000-0000-4000-8000-000000000007'
 GALLERY = 'b0000000-0000-4000-8000-000000000010'
+LINKS = 'b0000000-0000-4000-8000-000000000011'
 NOW = time.strftime('%Y-%m-%dT%H:%M:%S.000Z', time.gmtime())
 
 def tab(sid, title, repo, ws, status='idle', **kw):
@@ -80,6 +83,7 @@ TABS = [
              'крупном шрифте и в тёмной теме, и только после неё выкладка. Конец пояснения.'},
             {'label': 'Сначала списки', 'description': 'Короткое пояснение.'}]}]}),
 ]
+TABS.append(tab(LINKS, 'Файлы по ссылкам', 'site', 'ws-files-001'))
 TABS[0]['phone']['running'] = True
 LIMITS = {'name': 'phone', 'group': '', 'five': {'used': 34, 'reset': time.time() + 7200},
           'week': {'used': 61, 'reset': time.time() + 86400 * 3}, 'accounts': []}
@@ -163,6 +167,42 @@ def picture(w, h):
     return (b'\x89PNG\r\n\x1a\n' + part(b'IHDR', struct.pack('>IIBBBBB', w, h, 8, 2, 0, 0, 0))
             + part(b'IDAT', zlib.compress(b''.join(row(y) for y in range(h)))) + part(b'IEND', b''))
 
+LINK_ITEMS = [{'k': 'user', 'text': 'Собери документы', 'ts': NOW, 'id': 'u1'},
+              {'k': 'text', 'ts': NOW, 'text': 'Документы собраны.\n\n' + '\n\n'.join(f'[{t}](/work/files/{f})' for t, f in (
+                  ('Договор PDF', 'contract.pdf'), ('Договор Word', 'contract.docx'), ('Снимок', 'photo.png'),
+                  ('Пропавший PDF', 'later.pdf'), ('Неизвестный вид', 'dump.bin'), ('Заметки', 'notes.txt')))},
+              {'k': 'end', 'ts': NOW}]
+
+def pdf():
+    lines = ['Contract', 'Section 1. Services', 'Section 2. Payment', 'Section 3. Terms']
+    text = 'BT /F1 28 Tf 72 760 Td 40 TL ' + ' '.join(f'({s}) Tj T*' for s in lines) + ' ET'
+    objs = ['<< /Type /Catalog /Pages 2 0 R >>', '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
+            '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>',
+            f'<< /Length {len(text)} >>\nstream\n{text}\nendstream', '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>']
+    out, at = '%PDF-1.4\n', []
+    for n, o in enumerate(objs, 1):
+        at.append(len(out))
+        out += f'{n} 0 obj\n{o}\nendobj\n'
+    ref = len(out)
+    out += f'xref\n0 {len(objs) + 1}\n0000000000 65535 f \n' + ''.join(f'{a:010d} 00000 n \n' for a in at)
+    return (out + f'trailer\n<< /Size {len(objs) + 1} /Root 1 0 R >>\nstartxref\n{ref}\n%%EOF\n').encode()
+
+def docx():
+    head = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+    pack = 'http://schemas.openxmlformats.org/package/2006/'
+    office = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument'
+    word = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml'
+    text = ''.join(f'<w:p><w:r><w:t>{s}</w:t></w:r></w:p>' for s in ('Договор', '1. Услуги', '2. Оплата', '3. Сроки'))
+    out = io.BytesIO()
+    with zipfile.ZipFile(out, 'w') as z:
+        z.writestr('[Content_Types].xml', f'{head}<Types xmlns="{pack}content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="bin" ContentType="application/octet-stream"/><Override PartName="/word/document.xml" ContentType="{word}"/></Types>')
+        z.writestr('_rels/.rels', f'{head}<Relationships xmlns="{pack}relationships"><Relationship Id="rId1" Type="{office}" Target="word/document.xml"/></Relationships>')
+        z.writestr('word/document.xml', f'{head}<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>{text}</w:body></w:document>')
+        z.writestr('word/pad.bin', os.urandom(3000000))
+    return out.getvalue()
+
+RAW = {'contract.pdf': pdf(), 'contract.docx': docx(), 'later.pdf': pdf(), 'dump.bin': b'\0\1\2' * 500}
+LATER = {'n': 0}
 FILES = {'phone/README.md': '# Кондуктор с телефона\n\nВкладки Кондуктора на iPhone: список, переписка, отправка текстом, '
          'голосом и с фото.\n\n- **Ссылки** нажимаются все.\n- Файл открывается экраном чтения.\n\n```\nbash phone/ios/build.sh\n```\n'}
 LOG = []
@@ -171,7 +211,7 @@ VOICE = {'slow': False}
 APP = {'build': 0}
 
 def items_of(sid):
-    return ASK_ITEMS if sid == ASK else TEXT_ITEMS if sid == TEXT else PIC_ITEMS if sid == PICS else GALLERY_ITEMS if sid == GALLERY else TABLE_ITEMS if sid == TABLES else CHATS.get(sid, CHATS[DONE])
+    return LINK_ITEMS if sid == LINKS else ASK_ITEMS if sid == ASK else TEXT_ITEMS if sid == TEXT else PIC_ITEMS if sid == PICS else GALLERY_ITEMS if sid == GALLERY else TABLE_ITEMS if sid == TABLES else CHATS.get(sid, CHATS[DONE])
 
 def page(items, turns, before=None):
     hi = (before - 1) if before else len(items)
@@ -255,8 +295,27 @@ class H(BaseHTTPRequestHandler):
             return None
         if parts == ['api', 'log']:
             return self._json({'log': LOG[-3000:]})
+        if parts == ['api', 'raw']:
+            name = q.get('path', '').split('/')[-1]
+            body = picture(1200, 750) if name == 'photo.png' else RAW[name]
+            self.send_response(200)
+            self.send_header('Content-Type', 'application/octet-stream')
+            self.send_header('Content-Length', str(len(body)))
+            self.end_headers()
+            step = max(1, len(body) // 20)
+            for i in range(0, len(body), step):
+                self.wfile.write(body[i:i + step])
+                time.sleep(0.4 if name == 'contract.docx' else 0)
+            return None
         if parts == ['api', 'file']:
             path = q.get('path', '')
+            name = path.split('/')[-1]
+            if name == 'later.pdf':
+                LATER['n'] += 1
+            if name == 'photo.png':
+                return self._json({'image': path})
+            if name in RAW and not (name == 'later.pdf' and LATER['n'] % 2):
+                return self._json({'raw': True, 'path': path, 'name': name, 'dir': 'files'})
             for k, v in FILES.items():
                 if path.endswith(k) or k.endswith(path):
                     return self._json({'path': k, 'name': k.split('/')[-1], 'dir': os.path.dirname(k), 'text': v, 'md': True})

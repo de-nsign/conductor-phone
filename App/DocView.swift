@@ -1,23 +1,12 @@
 import SwiftUI
-import QuickLook
 
 struct DocView: View {
     @Environment(AppModel.self) private var model
     var ref: DocRef
     @State private var doc: JSON?
     @State private var error: String?
-    @State private var preview: URL?
-    @State private var opening = false
 
-    private var query: String {
-        var s = "path=\(q(ref.path))"
-        if let sid = ref.sid { s += "&sid=\(q(sid))" } else if let ws = ref.ws { s += "&ws=\(q(ws))" }
-        if !ref.base.isEmpty { s += "&base=\(q(ref.base))" }
-        return s
-    }
-    private var name: String {
-        doc?.s("name") ?? ref.path.replacingOccurrences(of: #":\d+([-:]\d+)*$"#, with: "", options: .regularExpression).split(separator: "/").last.map(String.init) ?? ref.path
-    }
+    private var name: String { doc?.s("name") ?? ref.name }
 
     var body: some View {
         ScrollView {
@@ -26,11 +15,7 @@ struct DocView: View {
                 else if let doc {
                     let sub = [doc.s("dir") ?? "", doc.s("from").map { "из \($0)" } ?? ""].filter { !$0.isEmpty }.joined(separator: " · ")
                     if !sub.isEmpty { Text(sub).font(.ui(13)).foregroundStyle(Theme.faint) }
-                    if let img = doc.s("image") { FeedImage(src: img, alt: name) }
-                    else if doc["raw"] != nil {
-                        Text("Это не текст: откроется просмотром iPhone").font(.ui(15)).foregroundStyle(Theme.dim)
-                        Button(opening ? "Загружаю…" : "Открыть файл") { openRaw() }.buttonStyle(.glassProminent).disabled(opening)
-                    } else if let text = doc.s("text") {
+                    if let text = doc.s("text") {
                         if doc.b("md") || name.lowercased().hasSuffix(".md") || name.lowercased().hasSuffix(".markdown") {
                             MarkdownView(blocks: Markdown.parse(text))
                         } else {
@@ -51,20 +36,16 @@ struct DocView: View {
                 ToolbarItem(placement: .topBarTrailing) { CopyButton(text: text) }
             }
         }
-        .quickLookPreview($preview)
         .environment(\.openURL, OpenURLAction { url in model.open(url, sid: ref.sid, ws: ref.ws, base: doc?.s("dir") ?? "") })
         .task {
             guard doc == nil else { return }
-            do { doc = try await model.api.get("/api/file?" + query) } catch { self.error = error.localizedDescription }
-        }
-    }
-
-    private func openRaw() {
-        opening = true
-        Task {
-            defer { opening = false }
-            do { preview = try await model.api.download("/api/raw?" + query, name: name) }
-            catch { model.alert = "Файл не открылся: \(error.localizedDescription)" }
+            do {
+                let got = try await model.api.get("/api/file?" + ref.query)
+                if got.s("text") == nil {
+                    if model.path.last == .doc(ref) { model.path.removeLast() }
+                    model.openFile(ref)
+                } else { doc = got }
+            } catch { self.error = error.localizedDescription }
         }
     }
 }

@@ -44,6 +44,10 @@ final class AppModel {
     var out: [Outgoing] = []
     var archived: [String: Tab] = [:]
     var image: ImageRef?
+    var file: FileOpen?
+    var preview: URL?
+    @ObservationIgnored var fileTask: Task<Void, Never>?
+    @ObservationIgnored var lastFile: URL?
     var showLimits = false
     var showSettings = false
     var asks: [String: AskState] = [:]
@@ -489,7 +493,9 @@ final class AppModel {
         let c = URLComponents(url: url, resolvingAgainstBaseURL: false)
         func v(_ n: String) -> String { c?.queryItems?.first { $0.name == n }?.value ?? "" }
         switch url.host {
-        case "file": path.append(.doc(DocRef(path: v("path"), base: base, sid: sid, ws: ws)))
+        case "file":
+            let ref = DocRef(path: v("path"), base: base, sid: sid, ws: ws)
+            if ref.viewed { openFile(ref) } else { path.append(.doc(ref)) }
         case "chat": openChatLink(sid: v("sid"), ws: v("ws"))
         case "image": image = ImageRef(src: v("src"), alt: v("alt"))
         default: break

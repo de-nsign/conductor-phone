@@ -125,10 +125,17 @@ final class API: @unchecked Sendable {
         return try await run(r)
     }
 
-    func download(_ path: String, name: String) async throws -> URL {
-        let r = try request(path, timeout: API.blobTimeout)
-        let (tmp, resp) = try await session.download(for: r)
-        guard (200..<300).contains((resp as? HTTPURLResponse)?.statusCode ?? 0) else { throw APIError(message: "файл не открылся") }
+    func download(_ path: String, name: String, progress: @escaping @Sendable (Double) -> Void = { _ in }) async throws -> URL {
+        let r = try request(path, timeout: 60)
+        let tmp: URL, resp: URLResponse
+        do { (tmp, resp) = try await session.download(for: r, delegate: DownloadWatch(progress)) } catch {
+            if error is CancellationError || (error as? URLError)?.code == .cancelled { throw CancellationError() }
+            throw APIError(message: "нет связи с Маком", net: true)
+        }
+        guard (200..<300).contains((resp as? HTTPURLResponse)?.statusCode ?? 0) else {
+            let err = (try? Data(contentsOf: tmp)).flatMap { (try? JSONSerialization.jsonObject(with: $0)) as? JSON }?.s("error")
+            throw APIError(message: err ?? "Мак не отдал файл")
+        }
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         let dst = dir.appendingPathComponent(name.isEmpty ? "file" : name)
@@ -161,6 +168,20 @@ final class API: @unchecked Sendable {
                 try await Task.sleep(for: .seconds(s))
                 waited += s
             }
+        }
+    }
+}
+
+final class DownloadWatch: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
+    private let on: @Sendable (Double) -> Void
+    private var watch: NSKeyValueObservation?
+    private var last = -1
+    init(_ on: @escaping @Sendable (Double) -> Void) { self.on = on }
+    func urlSession(_ session: URLSession, didCreateTask task: URLSessionTask) {
+        watch = task.progress.observe(\.fractionCompleted) { [weak self] p, _ in
+            guard let self else { return }
+            let now = Int(p.fractionCompleted * 100)
+            if now > self.last { self.last = now; self.on(p.fractionCompleted) }
         }
     }
 }

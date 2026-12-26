@@ -369,6 +369,76 @@ final class FixtureTests: XCTestCase {
         return ((log?["log"] as? [String]) ?? []).filter { $0.contains("/api/shot") && $0.contains("pos=3") }
     }
 
+    func testFiles() {
+        let msg = app.textViews["message"].firstMatch
+        func tapLink(_ name: String) {
+            let link = msg.links[name].firstMatch
+            XCTAssertTrue(link.waitForExistence(timeout: 5), "нет ссылки «\(name)»")
+            link.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+        }
+        func viewer(_ name: String, _ snap: String) {
+            let y = msg.frame.minY
+            tapLink(name)
+            let until = Date().addingTimeInterval(40)
+            while Date() < until, el("composerField").isHittable || el("fileStatus").exists { usleep(300_000) }
+            XCTAssertFalse(el("composerField").isHittable, "\(name): просмотр не открылся")
+            XCTAssertFalse(app.buttons["Открыть файл"].exists, "\(name): остался экран с кнопкой")
+            sleep(4)
+            shot(snap)
+            print("просмотр \(name): " + app.buttons.allElementsBoundByIndex.map { "\($0.label)|\($0.identifier)" }.joined(separator: "; "))
+            let close = ["Done", "Close", "Готово", "Закрыть"].map { app.buttons[$0].firstMatch }.first { $0.exists && $0.isHittable }
+            if let close { close.tap() } else { app.coordinate(withNormalizedOffset: CGVector(dx: 0.91, dy: 0.097)).tap() }
+            sleep(2)
+            XCTAssertTrue(el("chatTitle").exists && el("composerField").isHittable, "\(name): крестик не вернул в чат")
+            XCTAssertEqual(msg.frame.minY, y, accuracy: 2, "\(name): лента уехала")
+        }
+        look("light")
+        app.swipeUp(); sleep(1)
+        open("Файлы по ссылкам")
+        shot("70-files-chat")
+        viewer("Договор PDF", "71-pdf-light")
+        tapLink("Договор Word")
+        XCTAssertTrue(el("fileStatus").waitForExistence(timeout: 5), "не видно хода загрузки")
+        sleep(3)
+        shot("72-loading-light")
+        XCTAssertTrue(el("fileStatus").label.contains("%"), "нет доли: \(el("fileStatus").label)")
+        el("fileClose").tap()
+        XCTAssertTrue(gone("fileStatus", 3), "загрузка не отменилась")
+        sleep(8)
+        XCTAssertTrue(el("composerField").isHittable, "отменённый файл всё равно открылся")
+        viewer("Договор Word", "73-docx-light")
+        viewer("Снимок", "74-image-light")
+        tapLink("Заметки")
+        XCTAssertTrue(app.navigationBars["notes.txt"].waitForExistence(timeout: 8), "текст открывается не как раньше")
+        shot("75-text"); back()
+
+        look("dark")
+        viewer("Договор PDF", "76-pdf-dark")
+        viewer("Договор Word", "77-docx-dark")
+        viewer("Снимок", "78-image-dark")
+        tapLink("Пропавший PDF")
+        XCTAssertTrue(el("fileRetry").waitForExistence(timeout: 10), "нет повтора")
+        XCTAssertTrue(el("fileStatus").label.contains("файла нет"), "непонятная причина: \(el("fileStatus").label)")
+        shot("79-error-dark")
+        el("fileRetry").tap()
+        XCTAssertTrue(gone("fileStatus", 15), "повтор не открыл файл")
+        sleep(4); shot("80-retry-dark")
+        app.terminate(); app.launch()
+        app.swipeUp(); sleep(1)
+        open("Файлы по ссылкам")
+        tapLink("Неизвестный вид")
+        sleep(6); shot("81-unknown-dark")
+        XCTAssertTrue(el("chatTitle").exists, "под файлом остался лишний экран")
+
+        app.terminate()
+        app.launchArguments = ["-uitest", "-serverURL", "http://127.0.0.1:9"]
+        app.launchEnvironment["PHONE_BASE"] = "http://127.0.0.1:9"
+        app.launch()
+        XCTAssertTrue(app.buttons["Повторить"].waitForExistence(timeout: 40), "нет экрана без связи")
+        shot("82-no-link-dark")
+        look("light")
+    }
+
     func testThinking() {
         open("Выгрузка отчёта")
         let row = el("thinking"), words = NSPredicate(format: "value CONTAINS 'в каком виде нужен'")
