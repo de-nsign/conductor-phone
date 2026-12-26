@@ -44,13 +44,21 @@ extension AppModel {
                 }
                 lastFile = url
                 try Task.checkCancellation()
-                if QLPreviewController.canPreviewItem(url as NSURL) { file = nil; preview = url }
+                if Self.shows(url) { file = nil; preview = url }
                 else { file?.local = url; file?.error = "iPhone не умеет показывать такой файл" }
             } catch {
                 if Task.isCancelled || error is CancellationError { return }
                 file?.error = error.localizedDescription.prefix(1).uppercased() + error.localizedDescription.dropFirst()
             }
         }
+    }
+
+    private static func shows(_ url: URL) -> Bool {
+        #if targetEnvironment(macCatalyst)
+        QLPreviewController.canPreviewItem(url as NSURL)
+        #else
+        QLPreviewController.canPreview(url as NSURL)
+        #endif
     }
 
     func closeFile() { fileTask?.cancel(); file = nil }
