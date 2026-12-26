@@ -69,6 +69,9 @@ struct ChatView: View {
                 }
             }
             .environment(\.openURL, OpenURLAction { url in model.open(url, sid: sid, ws: nil) })
+            .onChange(of: live != nil) { _, open in
+                if open { Task { try? await Task.sleep(for: .milliseconds(400)); jump += 1 } }
+            }
             .onChange(of: model.wake) { _, _ in Task { await chat.poll() } }
             .task(id: sid) {
                 let t0 = Date.now, had = chat.loaded

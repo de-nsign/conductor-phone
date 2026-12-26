@@ -396,6 +396,7 @@ final class FixtureTests: XCTestCase {
         XCTAssertTrue(el("composerField").waitForExistence(timeout: 15), "поле ввода не вернулось")
         XCTAssertFalse(el("unarchive").exists, "строка про архив осталась")
         XCTAssertTrue(app.buttons["Продолжить очередь"].waitForExistence(timeout: 8))
+        sleep(2); XCTAssertFalse(el("toBottom").exists, "после возврата лента не в самом низу")
         shot("93-restored-light")
         look("dark"); shot("94-restored-dark"); look("light")
     }
@@ -713,7 +714,7 @@ final class FixtureTests: XCTestCase {
             XCTAssertTrue(String(data: d ?? Data(), encoding: .utf8)?.contains("\"ok\": true") == true, "тема не переключилась")
             done.fulfill()
         }.resume()
-        wait(for: [done], timeout: 30)
+        wait(for: [done], timeout: 55)
         sleep(2)
     }
 

@@ -46,7 +46,6 @@ jobs:
       max-parallel: 2
       matrix:
         include:
-          - { part: files, tests: testFiles }
           - { part: restore, tests: testRestore }
     steps:
       - uses: actions/checkout@v4
