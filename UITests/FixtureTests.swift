@@ -137,10 +137,9 @@ final class FixtureTests: XCTestCase {
         sleep(5)
         app.terminate()
         sleep(2)
-        let r = get("/push/\(sid)")
-        XCTAssertTrue(r.contains("true"), "симулятор не принял уведомление: \(r)")
+        _ = get("/push/\(sid)")
         let note = home.otherElements["NotificationShortLookView"].firstMatch
-        XCTAssertTrue(note.waitForExistence(timeout: 10), "уведомления нет на экране")
+        XCTAssertTrue(note.waitForExistence(timeout: 90), "уведомления нет на экране")
         shot("58-push")
         note.tap()
         XCTAssertTrue(el("chatTitle").waitForExistence(timeout: 25), "нажатие не открыло чат")

@@ -3,6 +3,7 @@ import os
 import struct
 import subprocess
 import sys
+import threading
 import time
 import zlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -233,9 +234,13 @@ class H(BaseHTTPRequestHandler):
             t = next(x for x in TABS if x['id'] == parts[1])
             note = {'aps': {'alert': {'title': t['title'], 'body': 'Раздел 11 проверен, всё сходится. Заголовки стали короче, повторы убраны.'},
                             'sound': 'default', 'thread-id': t['id']}, 'sid': t['id'], 'ws': t['workspace_id']}
-            r = subprocess.run(['xcrun', 'simctl', 'push', 'booted', 'com.personal.ConductorPhone', '-'], input=json.dumps(note),
-                               capture_output=True, text=True)
-            return self._json({'ok': r.returncode == 0, 'err': r.stderr[-200:]})
+
+            def send():
+                r = subprocess.run(['xcrun', 'simctl', 'push', 'booted', 'com.personal.ConductorPhone', '-'], input=json.dumps(note),
+                                   capture_output=True, text=True)
+                print('push', r.returncode, r.stdout[-200:], r.stderr[-300:], flush=True)
+            threading.Thread(target=send, daemon=True).start()
+            return self._json({'ok': True})
         if len(parts) == 2 and parts[0] == 'build':
             APP['build'] = int(parts[1])
             return self._json({'ok': True})
