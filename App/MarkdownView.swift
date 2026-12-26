@@ -18,19 +18,112 @@ struct BlockView: View {
         case .code(let s): CodeBlock(text: s)
         case .rule: Rectangle().fill(Theme.line).frame(height: 1).padding(.vertical, 2)
         case .table(let head, let rows):
-
-            Grid(alignment: .topLeading, horizontalSpacing: 12, verticalSpacing: 8) {
-                GridRow { ForEach(Array(head.enumerated()), id: \.offset) { _, c in Text(c).font(.ui(14, .semibold)).foregroundStyle(Theme.text).frame(maxWidth: .infinity, alignment: .leading) } }
-                Rectangle().fill(Theme.line).frame(height: 1).gridCellUnsizedAxes(.horizontal)
-                ForEach(Array(rows.enumerated()), id: \.offset) { _, r in
-                    GridRow { ForEach(Array(r.enumerated()), id: \.offset) { _, c in Text(c).font(.ui(14)).foregroundStyle(color).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading) } }
-                }
-            }
-            .padding(12)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(Theme.card, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            TableBlock(head: head, rows: rows, color: color)
         case .image(let alt, let src): FeedImage(src: src, alt: alt)
         case .para, .heading, .quote, .list: EmptyView()
+        }
+    }
+}
+
+struct TableBlock: View {
+    var head: [AttributedString]
+    var rows: [[AttributedString]]
+    var color: Color
+    @ScaledMetric(relativeTo: .body) private var narrow: CGFloat = 45
+
+    var body: some View {
+        let n = max(1, head.count, rows.map(\.count).max() ?? 0)
+        ViewThatFits(in: .horizontal) {
+            TableColumns(count: n, narrow: narrow) {
+                ForEach(0..<n, id: \.self) { i in cell(i < head.count ? head[i] : "", head: true) }
+                ForEach(0..<rows.count * n, id: \.self) { k in
+                    let r = rows[k / n], i = k % n
+                    cell(i < r.count ? r[i] : "", head: false)
+                }
+                Rectangle().fill(Theme.line)
+            }
+            list
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Theme.card, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+    }
+
+    private func cell(_ t: AttributedString, head: Bool) -> some View {
+        Text(t).font(.ui(14, head ? .semibold : .regular)).foregroundStyle(head ? Theme.text : color)
+            .textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+    }
+
+    private var list: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            if rows.isEmpty { ForEach(Array(head.enumerated()), id: \.offset) { _, h in cell(h, head: true) } }
+            ForEach(Array(rows.enumerated()), id: \.offset) { k, r in
+                if k > 0 { Rectangle().fill(Theme.line).frame(height: 1) }
+                ForEach(Array(r.enumerated()), id: \.offset) { i, c in
+                    if !c.characters.isEmpty {
+                        VStack(alignment: .leading, spacing: 1) {
+                            if i < head.count, !head[i].characters.isEmpty {
+                                Text(head[i]).font(.ui(12.5)).foregroundStyle(Theme.dim).fixedSize(horizontal: false, vertical: true)
+                            }
+                            cell(c, head: false)
+                        }
+                    }
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+struct TableColumns: Layout {
+    var count: Int
+    var narrow: CGFloat
+    private let gap: CGFloat = 12, between: CGFloat = 8
+
+    struct Cache { var ideal: [CGFloat]?; var width: CGFloat = -1; var cols: [CGFloat] = []; var rows: [CGFloat] = [] }
+    func makeCache(subviews: Subviews) -> Cache { Cache() }
+    func updateCache(_ c: inout Cache, subviews: Subviews) { c = Cache() }
+
+    private func fit(_ w: CGFloat, _ v: Subviews, _ c: inout Cache) {
+        if c.width == w { return }
+        let cells = v.count - 1
+        let ideal = c.ideal ?? (0..<count).map { i in
+            stride(from: i, to: cells, by: count).map { ceil(v[$0].sizeThatFits(.unspecified).width) + 1 }.max() ?? 0
+        }
+        var cols = [CGFloat](repeating: 0, count: count), left = max(CGFloat(count), w - gap * CGFloat(count - 1))
+        let order = ideal.indices.sorted { ideal[$0] < ideal[$1] }
+        for (k, i) in order.enumerated() {
+            cols[i] = min(max(ideal[i], narrow), left / CGFloat(count - k))
+            left -= cols[i]
+        }
+        for i in cols.indices { cols[i] += max(0, left) / CGFloat(count) }
+        c.rows = stride(from: 0, to: cells, by: count).map { r in
+            (0..<count).map { i in ceil(v[r + i].sizeThatFits(ProposedViewSize(width: cols[i], height: nil)).height) }.max() ?? 0
+        }
+        c.ideal = ideal; c.width = w; c.cols = cols
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout Cache) -> CGSize {
+        let least = narrow * CGFloat(count) + gap * CGFloat(count - 1)
+        let w: CGFloat = if let p = proposal.width, p.isFinite { max(1, p) } else { least }
+        fit(w, subviews, &cache)
+        return CGSize(width: w, height: cache.rows.reduce(0, +) + between * CGFloat(cache.rows.count) + 1)
+    }
+
+    func placeSubviews(in b: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout Cache) {
+        fit(b.width, subviews, &cache)
+        var y = b.minY
+        for (r, h) in cache.rows.enumerated() {
+            var x = b.minX
+            for i in 0..<count {
+                subviews[r * count + i].place(at: CGPoint(x: x, y: y), proposal: ProposedViewSize(width: cache.cols[i], height: nil))
+                x += cache.cols[i] + gap
+            }
+            y += h + between
+            if r == 0, let line = subviews.last {
+                line.place(at: CGPoint(x: b.minX, y: y), proposal: ProposedViewSize(width: b.width, height: 1))
+                y += 1 + between
+            }
         }
     }
 }

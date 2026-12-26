@@ -251,6 +251,7 @@ final class FixtureTests: XCTestCase {
         XCTAssertFalse(app.textViews.containing(words).firstMatch.exists || app.textViews.matching(words).firstMatch.exists, "текст размышления показан сразу")
         XCTAssertEqual(row.frame.minX, el("step").frame.minX, accuracy: 1, "отступ не как у соседнего шага")
         XCTAssertEqual(row.frame.height, el("step").frame.height, accuracy: 3, "высота не как у соседнего шага")
+        XCTAssertTrue(row.label.contains("Нужно понять, в каком виде"), "в свёрнутой строке нет начала мысли: \(row.label)")
         shot("47-thinking-closed")
         row.tap()
         XCTAssertTrue(app.textViews.matching(words).firstMatch.waitForExistence(timeout: 5), "по нажатию текст не открылся")
@@ -261,6 +262,34 @@ final class FixtureTests: XCTestCase {
         back()
         open("Проверка разделов: ход идёт")
         shot("49-thinking-live")
+    }
+
+    func testTables() {
+        func pass(_ tag: String) {
+            open("Широкие таблицы")
+            func cell(_ s: String) -> XCUIElement { app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", s)).firstMatch }
+            for i in 0..<14 {
+                shot("60-tables-\(tag)-\(String(format: "%02d", i))")
+                if i > 0, cell("Сводка").exists, cell("north-harbor-crew").isHittable { break }
+                app.coordinate(withNormalizedOffset: CGVector(dx: 0.97, dy: 0.3))
+                    .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.97, dy: 0.75)), withVelocity: .default, thenHoldForDuration: 0.3)
+                sleep(1)
+            }
+            let long = cell("Выложить ещё 6 языков"), short = cell("Ничего")
+            XCTAssertTrue(long.exists && short.exists, "\(tag): таблицы нет на экране")
+            XCTAssertGreaterThan(long.frame.height, short.frame.height * 2.5, "\(tag): длинная ячейка обрезана: \(long.frame) и \(short.frame)")
+            XCTAssertLessThanOrEqual(long.frame.maxX, app.frame.maxX, "\(tag): таблица шире экрана")
+        }
+        pass("usual")
+        back()
+        open("Выбор плана")
+        XCTAssertTrue(el("askOption-1").waitForExistence(timeout: 10), "нет карточки вопроса")
+        shot("61-long-ask")
+        app.terminate()
+        app.launchArguments += ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityL"]
+        app.launch()
+        XCTAssertTrue(app.staticTexts["Workspaces"].waitForExistence(timeout: 30), "главная не открылась")
+        pass("big")
     }
 
     func testPullUp() {

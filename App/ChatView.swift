@@ -377,7 +377,7 @@ struct EntryView: View {
             Bubble(text: Markdown.inline(e.text, plain: true), files: e.files, paths: e.paths, note: e.note, pending: e.pending, cancelled: e.cancelled)
         case .text: MarkdownView(blocks: e.blocks)
         case .thinking:
-            stepRow(icon: "", title: "Thinking", chip: "", mono: false, id: "thinking") {
+            stepRow(icon: "", title: "Thinking", chip: e.firstLine, mono: false, id: "thinking") {
                 RichText(text: AttributedString(e.text), size: 14, color: Theme.dim)
             }
         case .tool: tool

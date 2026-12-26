@@ -12,6 +12,8 @@ DONE = 'b0000000-0000-4000-8000-000000000001'
 LIVE = 'b0000000-0000-4000-8000-000000000002'
 ASK = 'a5c0ffee-0000-4000-8000-000000000001'
 TEXT = 'b0000000-0000-4000-8000-000000000006'
+TABLES = 'b0000000-0000-4000-8000-000000000008'
+LONGASK = 'b0000000-0000-4000-8000-000000000009'
 PICS = 'b0000000-0000-4000-8000-000000000007'
 NOW = time.strftime('%Y-%m-%dT%H:%M:%S.000Z', time.gmtime())
 
@@ -67,6 +69,13 @@ TABS = [
     tab('b0000000-0000-4000-8000-000000000005', 'Письмо поставщику', 'app', 'ws-acc-00001', effort='max'),
     tab(TEXT, 'Выделение текста', 'app', 'ws-text-0001'),
     tab(PICS, 'Картинки агента', 'app', 'ws-pics-0001'),
+    tab(TABLES, 'Широкие таблицы', 'app', 'ws-table-001'),
+    tab(LONGASK, 'Выбор плана', 'app', 'ws-plan-0001', 'working', extra={'question': [
+        {'id': 'q1', 'header': 'План', 'multi': False, 'other': True, 'question': 'Какой план берём?', 'options': [
+            {'label': 'Сначала таблицы', 'description': 'Пояснение подлиннее, чтобы заняло больше трёх строк: сначала '
+             'таблицы, потом списки и цитаты, затем код и картинки, а в самом конце общая проверка на маленьком экране, на '
+             'крупном шрифте и в тёмной теме, и только после неё выкладка. Конец пояснения.'},
+            {'label': 'Сначала списки', 'description': 'Короткое пояснение.'}]}]}),
 ]
 TABS[0]['phone']['running'] = True
 LIMITS = {'name': 'phone', 'group': '', 'five': {'used': 34, 'reset': time.time() + 7200},
@@ -105,6 +114,29 @@ bash phone/ios/typecheck.sh
 
 Последний абзац: до него должен дотянуться ползунок.'''},
               {'k': 'end', 'ts': NOW}]
+SITES = [('north-harbor-crew.example', 'Русский и английский, остальные языки ещё не выложены', '**Выложить** ещё 6 языков и проверить каждую страницу'),
+         ('event-organizer-northtown.example', 'Старая биография автора и старые снимки команды', '**Выложить** новую: 7 лет опыта, три города, отзывы'),
+         ('cheap-boat-rental-northtown.example', 'Старые фото с чужим знаком', '**Выложить** новые: лодка с воды, каюта, палуба на закате'),
+         ('island-villa-rental.example', 'В слайдере мелькает серый кадр при первом открытии', '**Выложить** исправление'),
+         ('wedding-proposal-ideas-northtown.example', 'Готов', 'Твой ответ про страницу в соцсети и подпись под ней'),
+         ('long-boat-rental.example', 'Готов', 'Ничего'), ('birthday-in-northtown.example', 'Готов', 'Ничего'),
+         ('harbor-jetski.example', 'Готов', 'Ничего'), ('party-decoration-northtown.example', 'Готов', 'Ничего'),
+         ('buy-boat-northtown.example', 'Готов', 'Ничего'),
+         ('clusterboatingnorthtownharbor.example', 'Готов', 'По последней сводке осталась одна проверка, конец таблицы')]
+WIDE = lambda n: '\n'.join(['| ' + ' | '.join(f'Столбец {i + 1}' for i in range(n)) + ' |', '|---' * n + '|'] + [
+    '| ' + ' | '.join(f'Строка {r + 1}, значение {i + 1} с длинным пояснением' if (r + i) % 2 else str(r * n + i) for i in range(n)) + ' |'
+    for r in range(3)])
+LONG = 'длинная строка, которая переносится несколько раз и должна быть видна вся, от первого слова до последнего'
+TABLE_ITEMS = [{'k': 'user', 'text': 'Покажи таблицу', 'ts': NOW, 'id': 'u1'},
+               {'k': 'text', 'ts': NOW, 'text': 'Сводка:\n\n| Сайт | Сейчас на домене | Что осталось |\n|---|---|---|\n' + '\n'.join('| ' + ' | '.join(r) + ' |' for r in SITES)},
+               {'k': 'end', 'ts': NOW},
+               {'k': 'user', 'text': 'А пять столбцов?', 'ts': NOW, 'id': 'u2'},
+               {'k': 'text', 'ts': NOW, 'text': WIDE(5) + '\n\nПосле таблицы.'}, {'k': 'end', 'ts': NOW},
+               {'k': 'user', 'text': 'А девять?', 'ts': NOW, 'id': 'u3'},
+               {'k': 'text', 'ts': NOW, 'text': WIDE(9)}, {'k': 'end', 'ts': NOW},
+               {'k': 'user', 'text': 'Остальные виды', 'ts': NOW, 'id': 'u4'},
+               {'k': 'text', 'ts': NOW, 'text': f'- Список: {LONG}\n  - Вложенный: {LONG}\n\n> Цитата: {LONG}\n>\n> | А | Б |\n> |---|---|\n> | {LONG} | да |\n\n```\necho "Код: {LONG}"\n```\n\nКонец.'},
+               {'k': 'end', 'ts': NOW}]
 SHOT = '/api/shot?sid=' + PICS + '&pos='
 PIC_ITEMS = [{'k': 'user', 'text': 'Посмотри картинки', 'ts': NOW, 'id': 'u1'},
              {'k': 'tool', 'id': 'p1', 'name': 'Read', 'label': 'chart.png', 'detail': '/work/shots/chart.png', 'ts': NOW},
@@ -127,7 +159,7 @@ VOICE = {'slow': False}
 APP = {'build': 0}
 
 def items_of(sid):
-    return ASK_ITEMS if sid == ASK else TEXT_ITEMS if sid == TEXT else PIC_ITEMS if sid == PICS else CHATS.get(sid, CHATS[DONE])
+    return ASK_ITEMS if sid == ASK else TEXT_ITEMS if sid == TEXT else PIC_ITEMS if sid == PICS else TABLE_ITEMS if sid == TABLES else CHATS.get(sid, CHATS[DONE])
 
 def page(items, turns, before=None):
     hi = (before - 1) if before else len(items)

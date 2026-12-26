@@ -94,8 +94,9 @@ struct MessageText: View {
         func placeSubviews(in b: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
             let m = measure(b.width, subviews)
             subviews.first?.place(at: b.origin, proposal: ProposedViewSize(width: b.width, height: m.h))
-            for (v, r) in zip(subviews.dropFirst(), m.rects) {
-                v.place(at: CGPoint(x: b.minX + r.minX, y: b.minY + r.minY), proposal: ProposedViewSize(r.size))
+            for ((v, r), p) in zip(zip(subviews.dropFirst(), m.rects), box.parts) {
+
+                v.place(at: CGPoint(x: b.minX + r.minX, y: b.minY + r.minY), proposal: ProposedViewSize(width: r.width, height: p.hole == nil ? r.height : nil))
             }
         }
     }

@@ -46,13 +46,14 @@ jobs:
       max-parallel: 2
       matrix:
         include:
+          - { part: blocks, tests: testTables testThinking testAsk }
           - { part: main, tests: testUpdate testVoicePause }
           - { part: voice, tests: testVoiceKept testVoiceRow testWaiting }
           - { part: done, tests: testDoneChat }
           - { part: text, tests: testWholeTextAndPlus testList testNewCreates }
-          - { part: rest, tests: testLiveChat testAsk testNewChat }
+          - { part: rest, tests: testLiveChat testNewChat }
           - { part: look, tests: testLight }
-          - { part: pics, tests: testPictures testModelSheet testThinking testPullUp }
+          - { part: pics, tests: testPictures testModelSheet testPullUp }
     steps:
       - uses: actions/checkout@v4
         with: { persist-credentials: false }

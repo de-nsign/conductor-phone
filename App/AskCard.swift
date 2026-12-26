@@ -61,7 +61,7 @@ struct AskCard: View {
                                     Text("\(i + 1)").font(.mono(12)).foregroundStyle(Theme.dim).frame(width: 14)
                                     VStack(alignment: .leading, spacing: 1) {
                                         Text(o.label).font(.ui(14.5, .medium)).foregroundStyle(Theme.text)
-                                        if let d = o.description, !d.isEmpty { Text(d).font(.ui(12.5)).foregroundStyle(Theme.dim).lineLimit(3) }
+                                        if let d = o.description, !d.isEmpty { Text(d).font(.ui(12.5)).foregroundStyle(Theme.dim).fixedSize(horizontal: false, vertical: true) }
                                     }
                                     Spacer(minLength: 0)
                                     if q.multi { Image(systemName: on ? "checkmark.square.fill" : "square").foregroundStyle(on ? Theme.text : Theme.faint) }

@@ -26,6 +26,15 @@ final class Entry: Identifiable {
 
     init(id: Int, kind: Kind, text: String, ts: String?) { self.id = id; self.kind = kind; self.text = text; self.ts = ts }
 
+    @ObservationIgnored private(set) lazy var firstLine: String = {
+        for l in text.split(separator: "\n") {
+            let s = l.replacingOccurrences(of: #"^\s*(#{1,6}|>|[-*•])\s+"#, with: "", options: .regularExpression)
+                .replacingOccurrences(of: #"\*\*|`"#, with: "", options: .regularExpression).trimmingCharacters(in: .whitespaces)
+            if !s.isEmpty { return String(s.prefix(200)) }
+        }
+        return ""
+    }()
+
     var blocks: [MDBlock] {
         if let parsed { return parsed }
         let b = Markdown.parse(text)
