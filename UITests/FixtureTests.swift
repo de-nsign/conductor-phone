@@ -304,7 +304,8 @@ final class FixtureTests: XCTestCase {
     func testPictures() {
         open("Картинки агента")
         shot("40-pictures-closed")
-        XCTAssertFalse(get("/api/log").contains("/api/shot"), "картинка загрузилась, пока блок свёрнут")
+        XCTAssertTrue(thumbs("photo").isEmpty && el("thumb").exists, "в свёрнутой строке нет миниатюры")
+        XCTAssertTrue(!shots3().isEmpty && shots3().allSatisfy { $0.contains("&w=160") }, "в свёрнутую строку пришла не маленькая копия")
         app.buttons.matching(NSPredicate(format: "label CONTAINS 'chart.png'")).firstMatch.tap()
         let pic = el("feedImage")
         XCTAssertTrue(pic.waitForExistence(timeout: 10), "картинки нет в раскрытом блоке")
@@ -323,6 +324,38 @@ final class FixtureTests: XCTestCase {
         app.buttons["Закрыть"].tap()
         XCTAssertTrue(app.buttons["Закрыть"].waitForNonExistence(timeout: 5), "просмотр не закрылся")
         XCTAssertTrue(el("chatTitle").exists, "после просмотра не чат")
+    }
+    func thumbs(_ part: String) -> [XCUIElement] {
+        app.buttons.matching(identifier: "thumb").allElementsBoundByIndex.filter { $0.label.contains(part) }
+    }
+
+    func testThumbs() {
+        open("Много картинок")
+        sleep(2)
+        shot("60-thumbs")
+        let last = app.buttons.matching(NSPredicate(format: "label == 'Миниатюра photo-60.jpg'")).firstMatch
+        XCTAssertTrue(last.waitForExistence(timeout: 5), "нет миниатюры у последней картинки")
+        XCTAssertEqual(last.value as? String, "видна", "миниатюра не загрузилась")
+        XCTAssertEqual(last.frame.height, 36, accuracy: 1)
+        XCTAssertEqual(thumbs("photo-58.jpg").count, 3, "у шага с пятью картинками не три миниатюры")
+        XCTAssertTrue(app.buttons["+2"].exists)
+        let n = shots3().count
+        XCTAssertTrue(n > 0 && n < 40, "загружено \(n) миниатюр: грузятся и строки за экраном")
+        func content() -> String { feed().split(separator: " ").first { $0.hasPrefix("content=") }.map(String.init) ?? "" }
+        let before = content()
+        for _ in 0..<3 { app.swipeDown(velocity: .fast) }
+        sleep(3)
+        shot("61-thumbs-scrolled")
+        XCTAssertGreaterThan(shots3().count, n, "после прокрутки новые миниатюры не загрузились")
+        XCTAssertEqual(content(), before, "догрузка миниатюр изменила высоту ленты")
+        XCTAssertTrue(shots3().allSatisfy { $0.contains("&w=160") }, "в ленту пришла не маленькая копия")
+        guard let seen = thumbs("photo").first(where: { $0.isHittable }) else { return XCTFail("миниатюр на экране нет") }
+        seen.tap()
+        XCTAssertTrue(app.buttons["Закрыть"].waitForExistence(timeout: 5), "нажатие на миниатюру не открыло картинку")
+        sleep(2)
+        shot("62-thumb-full")
+        app.buttons["Закрыть"].tap()
+        XCTAssertTrue(el("chatTitle").waitForExistence(timeout: 5))
     }
     func shots3() -> [String] {
         let log = (try? JSONSerialization.jsonObject(with: Data(get("/api/log").utf8))) as? [String: Any]

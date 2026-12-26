@@ -15,6 +15,7 @@ TEXT = 'b0000000-0000-4000-8000-000000000006'
 TABLES = 'b0000000-0000-4000-8000-000000000008'
 LONGASK = 'b0000000-0000-4000-8000-000000000009'
 PICS = 'b0000000-0000-4000-8000-000000000007'
+GALLERY = 'b0000000-0000-4000-8000-000000000010'
 NOW = time.strftime('%Y-%m-%dT%H:%M:%S.000Z', time.gmtime())
 
 def tab(sid, title, repo, ws, status='idle', **kw):
@@ -69,6 +70,7 @@ TABS = [
     tab('b0000000-0000-4000-8000-000000000005', 'Письмо поставщику', 'app', 'ws-acc-00001', effort='max'),
     tab(TEXT, 'Выделение текста', 'app', 'ws-text-0001'),
     tab(PICS, 'Картинки агента', 'app', 'ws-pics-0001'),
+    tab(GALLERY, 'Много картинок', 'app', 'ws-many-0001', 'working'),
     tab(TABLES, 'Широкие таблицы', 'app', 'ws-table-001'),
     tab(LONGASK, 'Выбор плана', 'app', 'ws-plan-0001', 'working', extra={'question': [
         {'id': 'q1', 'header': 'План', 'multi': False, 'other': True, 'question': 'Какой план берём?', 'options': [
@@ -145,6 +147,15 @@ PIC_ITEMS = [{'k': 'user', 'text': 'Посмотри картинки', 'ts': NO
              {'k': 'result', 'id': 'p2', 'text': '', 'err': False, 'ts': NOW, 'images': [SHOT + '404&n=0']},
              {'k': 'text', 'text': 'Обе картинки посмотрел.', 'ts': NOW}, {'k': 'end', 'err': False, 'ts': NOW}]
 
+GALLERY_ITEMS = [{'k': 'user', 'text': 'Посмотри все фото', 'ts': NOW, 'id': 'u1'}]
+for i in range(1, 61):
+    GALLERY_ITEMS += [
+        {'k': 'tool', 'id': f'b{i}', 'name': 'Bash', 'label': f'Список папки {i}', 'detail': 'ls photos', 'ts': NOW},
+        {'k': 'result', 'id': f'b{i}', 'text': 'ok', 'err': False, 'ts': NOW},
+        {'k': 'tool', 'id': f'g{i}', 'name': 'Read', 'label': f'photo-{i}.jpg', 'detail': f'/work/photo-{i}.jpg', 'ts': NOW},
+        {'k': 'result', 'id': f'g{i}', 'text': '', 'err': False, 'ts': NOW,
+         'images': [f'/api/shot?sid={GALLERY}&pos=3&n={i * 10 + n}' for n in range(5 if i == 58 else 1)]}]
+
 def picture(w, h):
     row = lambda y: b'\0' + b''.join(b'\x45\x92\xe5' if (x * 8 // w) % 2 and y > h - (x * 8 // w + 1) * h // 9 else b'\xf5\xe9\xc8' for x in range(w))
     part = lambda k, d: struct.pack('>I', len(d)) + k + d + struct.pack('>I', zlib.crc32(k + d))
@@ -159,7 +170,7 @@ VOICE = {'slow': False}
 APP = {'build': 0}
 
 def items_of(sid):
-    return ASK_ITEMS if sid == ASK else TEXT_ITEMS if sid == TEXT else PIC_ITEMS if sid == PICS else TABLE_ITEMS if sid == TABLES else CHATS.get(sid, CHATS[DONE])
+    return ASK_ITEMS if sid == ASK else TEXT_ITEMS if sid == TEXT else PIC_ITEMS if sid == PICS else GALLERY_ITEMS if sid == GALLERY else TABLE_ITEMS if sid == TABLES else CHATS.get(sid, CHATS[DONE])
 
 def page(items, turns, before=None):
     hi = (before - 1) if before else len(items)

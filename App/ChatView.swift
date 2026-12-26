@@ -410,6 +410,7 @@ struct EntryView: View {
     private func stepRow<T: View, D: View>(icon: String, title: String, chip: String, mono: Bool, id: String = "step",
                                            @ViewBuilder trailing: () -> T = { EmptyView() }, @ViewBuilder detail: () -> D) -> some View {
         VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 8) {
             Button { open.toggle() } label: {
                 HStack(spacing: 8) {
                     Group {
@@ -425,10 +426,65 @@ struct EntryView: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain).accessibilityIdentifier(id)
+            if !e.images.isEmpty { StepThumbs(images: e.images, alt: e.name == "Read" ? e.label : "") { open.toggle() } }
+            }
             if open {
                 detail().padding(12).frame(maxWidth: .infinity, alignment: .leading)
                     .background(Theme.card, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
             }
+        }
+    }
+}
+
+struct StepThumbs: View {
+    static let shown = 3
+    var images: [String]
+    var alt: String
+    var more: () -> Void
+    var body: some View {
+        HStack(spacing: 4) {
+            ForEach(Array(images.prefix(Self.shown).enumerated()), id: \.offset) { _, src in Thumb(src: src, alt: alt) }
+            if images.count > Self.shown {
+                Button(action: more) { Text("+\(images.count - Self.shown)").font(.ui(13)).foregroundStyle(Theme.dim).padding(.vertical, 8) }
+                    .buttonStyle(.plain)
+            }
+        }
+        .fixedSize()
+    }
+}
+
+struct Thumb: View {
+    @Environment(AppModel.self) private var model
+    var src: String
+    var alt: String
+    @State private var image: UIImage?
+    @State private var failed = false
+    @State private var visible = false
+
+    var body: some View {
+        Button { model.image = ImageRef(src: src, alt: alt) } label: {
+            Theme.card.frame(width: 48, height: 36)
+                .overlay(alignment: .top) {
+                    if let image { Image(uiImage: image).resizable().aspectRatio(contentMode: .fill) }
+                }
+                .overlay { if failed { Image(systemName: "photo").font(.system(size: 13)).foregroundStyle(Theme.faint) } }
+                .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+                .overlay { RoundedRectangle(cornerRadius: 7, style: .continuous).strokeBorder(Theme.line) }
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(alt.isEmpty ? "Миниатюра" : "Миниатюра \(alt)")
+        .accessibilityValue(image != nil ? "видна" : failed ? "не открылась" : "")
+        .accessibilityIdentifier("thumb")
+
+        .onScrollVisibilityChange(threshold: 0.01) { visible = $0 }
+        .task(id: visible) {
+            guard visible, image == nil else { return }
+            try? await Task.sleep(for: .milliseconds(120))
+            guard !Task.isCancelled else { return }
+            let got = await ImageStore.load(model.api, src: src, width: 160)
+            if Task.isCancelled && got == nil { return }
+            image = got; failed = got == nil
         }
     }
 }
