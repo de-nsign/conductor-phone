@@ -21,6 +21,14 @@ struct Outgoing: Identifiable, Codable, Equatable {
     var draft: String
     var at: Double
     var state: String = "up"
+    var json: String? = nil
+    var why: String? = nil
+    var payload: JSON {
+        var b: JSON = json.flatMap { try? JSONSerialization.jsonObject(with: Data($0.utf8)) as? JSON } ?? body
+        b["key"] = id
+        if path == "/api/new" { b["ack"] = "1" }
+        return b
+    }
     var norm: String { AppModel.norm(text) }
 }
 
@@ -70,7 +78,7 @@ final class AppModel {
     private var loop: Task<Void, Never>?
     let uiTest = ProcessInfo.processInfo.arguments.contains("-uitest")
 
-    static let outboxTTL: Double = 5 * 3600
+    static let outboxTTL: Double = 13 * 86400
 
     init() {
         let d = UserDefaults.standard
@@ -247,6 +255,7 @@ final class AppModel {
             own = fresh
             setComputers(r.a("computers").map(Computer.init).filter { $0.main || !$0.id.isEmpty })
             merge()
+            setUnsent(r.a("unsent"))
             let warn = r.s("ui") ?? ""
             if warn != uiWarn { uiWarn = warn }
             let l = Limits(r.o("limits"))
@@ -473,7 +482,15 @@ final class AppModel {
         guard !text.isEmpty else { return }
         let key = API.newKey()
         let o = Outgoing(id: key, path: "/api/tabs/\(sid)/send", sid: sid, text: text, typed: typed, files: files,
-                         body: ["text": text, "mode": mode, "key": key], draft: sid, at: Date.now.timeIntervalSince1970)
+                         body: ["text": text, "mode": mode, "key": key, "hold": "1"], draft: sid, at: Date.now.timeIntervalSince1970)
+        out.append(o); keepOutbox()
+        enqueue(o)
+    }
+
+    func sendAnswer(sid: String, _ body: JSON, text: String) {
+        guard let d = try? JSONSerialization.data(withJSONObject: body) else { return }
+        var o = Outgoing(id: API.newKey(), path: "/api/tabs/\(sid)/answer", sid: sid, text: text, typed: text, files: [], body: [:], draft: sid, at: Date.now.timeIntervalSince1970)
+        o.json = String(decoding: d, as: UTF8.self)
         out.append(o); keepOutbox()
         enqueue(o)
     }
@@ -488,31 +505,88 @@ final class AppModel {
     }
 
     private func deliver(_ o: Outgoing) async {
+        let at = o.pc ?? o.sid.map(pc) ?? ""
         do {
             if o.path == "/api/new" {
-                _ = try await create(o.body, pc: o.pc ?? "") { _ in }
-                dropOut(o.id); await loadTabs(o.pc ?? "")
+                _ = try await create(o, pc: at) { _ in }
+                dropOut(o.id); await loadTabs(at)
                 return
             }
-            let where_ = o.sid.map(pc) ?? ""
-            let r = try await api(pc: where_).act(o.path, o.body, forever: true, onRetry: { [weak self] in
-                Task { @MainActor in self?.setState(o.id, "net") }
-            })
-            if r.s("via") == "direct" { alert = "Ушло напрямую, мимо окна Кондуктора: \(r.s("why") ?? "")" }
+            let r = try await persist(o, pc: at) {}
+            guard out.contains(where: { $0.id == o.id }) else {
+                if let mid = r.s("id") { _ = try? await api(pc: at).act("/api/unsend", ["id": mid]) }
+                return
+            }
             setState(o.id, "ok"); keepOutbox()
             Task { [weak self] in try? await Task.sleep(for: .seconds(20)); self?.dropOut(o.id) }
-            await loadTabs(where_)
-            if let sid = o.sid { await chats[sid]?.poll() }
-        } catch is CancellationError {} catch {
-            dropOut(o.id)
-            if (error as? APIError)?.status == 404, o.sid != nil {
-                addDraft("new", o.typed)
-                alert = "Вкладку закрыли, пока сообщение не ушло. Текст в «Новом чате»: «\(o.typed.prefix(60))»"
-                return
+            await loadTabs(at)
+            if let sid = o.sid { await chats[now(sid)]?.poll() }
+        } catch is CancellationError {} catch { refused(o, error) }
+    }
+    private func refused(_ o: Outgoing, _ error: Error) {
+        guard let i = out.firstIndex(where: { $0.id == o.id }) else { return }
+
+        if o.text.isEmpty || (error as? APIError)?.status == 410 { dropOut(o.id); return }
+        out[i].state = "stuck"; out[i].why = error.localizedDescription; keepOutbox()
+    }
+
+    private func persist(_ o: Outgoing, pc: String, lost: @escaping @Sendable () -> Void) async throws -> JSON {
+        let api = api(pc: pc)
+        var bad = 0
+        while true {
+            do {
+                return try await api.again(forever: true, onRetry: { [weak self] in lost(); Task { @MainActor in self?.setState(o.id, "net") } }) {
+                    guard out.contains(where: { $0.id == o.id }) else { throw CancellationError() }
+                    return try await api.post(o.path, o.payload)
+                }
+            } catch let e as APIError where (e.status ?? 0) >= 500 && (pc.isEmpty || bad < 3) {
+                bad += 1
+                setState(o.id, "net"); lost()
+                try await Task.sleep(for: .seconds(5))
             }
-            addDraft(o.draft, o.typed)
-            alert = "Не отправилось, текст вернул в поле: \(error.localizedDescription)"
         }
+    }
+
+    private(set) var unsent: [Unsent] = []
+    private func setUnsent(_ list: [JSON]) {
+        let l = list.map(Unsent.init)
+        if l != unsent { unsent = l }
+    }
+
+    var strays: [Unsent] {
+        let known = Set(unsent.map(\.key))
+        return unsent + out.filter { !known.contains($0.id) && ($0.state == "stuck" || $0.sid == nil && $0.state == "net") }.map { Unsent($0, lost: api(pc: $0.pc ?? "").lost) }
+    }
+
+    func cancelOut(_ o: Outgoing) { dropOut(o.id); addDraft(o.draft, o.typed) }
+    func retryOut(_ id: String) {
+        guard let i = out.firstIndex(where: { $0.id == id }) else { return }
+        var o = out[i]
+        o.id = API.newKey(); o.state = "up"; o.why = nil; o.at = Date.now.timeIntervalSince1970
+        if o.body["key"] != nil { o.body["key"] = o.id }
+        out[i] = o; keepOutbox()
+        enqueue(o)
+    }
+
+    @discardableResult
+    func unsend(_ id: String, pc: String = "") async -> Bool {
+        guard let r = try? await api(pc: pc).act("/api/unsend", ["id": id], timeout: 90) else { return false }
+        return !r.b("sent")
+    }
+    func discard(_ u: Unsent) {
+        unsent.removeAll { $0.id == u.id }
+        if u.local { dropOut(u.id) } else { Task { await unsend(u.id); await loadTabs("") } }
+    }
+    func toNewChat(_ u: Unsent) {
+        addDraft("new", u.text)
+        discard(u)
+        path.append(.new())
+    }
+
+    func handOff() {
+        let mine = out.filter { ($0.state == "up" || $0.state == "net") && ($0.pc ?? $0.sid.map(pc) ?? "").isEmpty }
+        guard !mine.isEmpty, let base = api.base ?? UserDefaults.standard.string(forKey: "phone.lastBase").flatMap(URL.init(string:)) else { return }
+        Courier.shared.send(api, base: base, ["items": mine.map { ["path": $0.path, "body": $0.payload] as JSON }])
     }
 
     func sendNew(ws: String?, repo: String? = nil, pc: String = "", typed: String, mentions: [String], files: [String], model: String?, effort: String?,
@@ -527,23 +601,25 @@ final class AppModel {
         let o = Outgoing(id: key, path: "/api/new", sid: nil, pc: pc, text: text, typed: typed, files: files, body: body,
                          draft: "new", at: Date.now.timeIntervalSince1970)
         out.append(o); keepOutbox()
-        defer { dropOut(key) }
-        return try await create(body, pc: pc, onNote)
+        do {
+            let id = try await create(o, pc: pc, onNote)
+            dropOut(key)
+            return id
+        } catch { refused(o, error); throw error }
     }
 
-    private func create(_ body: [String: String], pc: String, _ onNote: @escaping @Sendable (String) -> Void) async throws -> String {
+    private func create(_ o: Outgoing, pc: String, _ onNote: @escaping @Sendable (String) -> Void) async throws -> String {
         let api = api(pc: pc), who = pc.isEmpty ? "Мак" : "Компьютер"
-        let lost: @Sendable () -> Void = { onNote("\(api.lost), повторяю…") }
-        var body = body
-        body["ack"] = "1"
-        var r = try await api.act("/api/new", body, forever: true, onRetry: lost)
-        let key = r.s("key") ?? body["key"] ?? ""
+        let lost: @Sendable () -> Void = { onNote("\(api.lost), уйдёт само") }
+        var r = try await persist(o, pc: pc, lost: lost)
+        let key = r.s("key") ?? o.id
         while r.s("state") == "creating" {
-            onNote(body["repo"] == nil ? "\(who) принял, создаётся вкладка…" : pc.isEmpty ? "Мак принял, создаётся рабочее место…" : "Компьютер принял, готовит папку задачи…")
+            onNote((r.i("tries") ?? 0) > 0 ? "\(who) принял, Кондуктор не отвечает: уйдёт само" : o.body["repo"] == nil ? "\(who) принял, создаётся вкладка…" : pc.isEmpty ? "Мак принял, создаётся рабочее место…" : "Компьютер принял, готовит папку задачи…")
             try await Task.sleep(for: .seconds(1))
             r = try await api.again(forever: true, onRetry: lost) { try await api.get("/api/new?key=" + q(key)) }
         }
-        if r.s("state") == "failed" { throw APIError(message: r.s("error") ?? "Кондуктор не создал вкладку") }
+        if r.s("state") == "cancelled" { throw CancellationError() }
+        if r.s("state") == "failed" { throw APIError(message: r.s("error") ?? "чат не создался", status: pc.isEmpty ? 410 : 422) }
         let id = r.s("id") ?? ""
         setHome(id, pc)
         return id
@@ -554,7 +630,8 @@ final class AppModel {
         let pending = out
         out = []
         for var o in pending {
-            if now - o.at > AppModel.outboxTTL || o.at > now + 60 { addDraft(o.draft, o.typed); continue }
+            if now - o.at > AppModel.outboxTTL || o.at > now + 60 { o.state = "stuck"; o.why = "давно лежит" }
+            if o.state == "stuck" { out.append(o); continue }
             o.state = "up"
             out.append(o)
             enqueue(o)

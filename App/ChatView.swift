@@ -235,6 +235,13 @@ struct FeedView: View {
         if near != nearTop { nearTop = near }
     }
 
+    private func cancel(_ it: QueueItem) {
+        Task {
+            if await model.unsend(it.id, pc: model.pc(sid)) { model.addDraft(sid, AppModel.norm(it.text)) }
+            await chat.poll()
+        }
+    }
+
     var body: some View {
         ScrollViewReader { proxy in
         ScrollView(.vertical) {
@@ -250,7 +257,8 @@ struct FeedView: View {
                 }
                 if working { MatrixIcon(state: .working, size: 22).padding(.vertical, 4).accessibilityIdentifier("working") }
                 ForEach(chat.queue) { it in
-                    Bubble(text: AttributedString(it.text), note: it.failed ? "Кондуктор не смог отправить" : chat.archived == "place" ? "ждёт: рабочее место в архиве" : chat.archived != nil ? "ждёт: чат закрыт" : chat.paused ? "очередь на паузе" : model.pc(sid).isEmpty ? "в очереди Кондуктора" : "в очереди", pending: true)
+                    Bubble(text: AttributedString(it.wait ? AppModel.norm(it.text) : it.text), note: it.wait && !it.failed && chat.archived == nil ? (it.tries > 0 ? "ждёт доставки: Кондуктор не отвечает" : "отправляется…") : it.failed ? "Кондуктор не смог отправить" : chat.archived == "place" ? "ждёт: рабочее место в архиве" : chat.archived != nil ? "ждёт: чат закрыт" : chat.paused ? "очередь на паузе" : model.pc(sid).isEmpty ? "в очереди Кондуктора" : "в очереди", pending: true,
+                           onCancel: it.wait && (it.tries > 0 || it.failed || chat.archived != nil) ? { cancel(it) } : nil)
                 }
                 if chat.paused && chat.archived == nil && !chat.queue.isEmpty {
                     Button("Продолжить очередь") {
@@ -263,8 +271,9 @@ struct FeedView: View {
                 }
                 ForEach(model.outgoing(sid)) { o in
                     Bubble(text: AttributedString(o.norm), files: o.files,
-                           note: o.state == "ok" ? (o.body["mode"] == "queue" ? "в очереди" : "отправлено") : o.state == "net" ? "\(model.api(sid: sid).lost), повторяю…" : "отправляется…",
-                           pending: true)
+                           note: o.state == "ok" ? (o.body["mode"] == "queue" ? "в очереди" : "отправлено") : o.state == "net" ? "\(model.api(sid: sid).lost), уйдёт само" : o.state == "stuck" ? "не отправлено: \(o.why ?? "Мак не принял")" : "отправляется…",
+                           pending: true, onCancel: o.state == "net" || o.state == "stuck" ? { model.cancelOut(o) } : nil,
+                           onRetry: o.state == "stuck" ? { model.retryOut(o.id) } : nil)
                 }
                 if chat.stale && chat.loaded {
                     HStack(spacing: 8) { ProgressView().controlSize(.small); Text(model.isOff(model.pc(sid)) ? "\(model.api(sid: sid).lost), показана копия" : "Обновляю…").font(.ui(13)).foregroundStyle(Theme.faint) }
@@ -549,6 +558,8 @@ struct Bubble: View {
     var note = ""
     var pending = false
     var cancelled = false
+    var onCancel: (() -> Void)? = nil
+    var onRetry: (() -> Void)? = nil
 
     private var shown: AttributedString {
         var t = text
@@ -569,7 +580,14 @@ struct Bubble: View {
             .padding(.horizontal, 16).padding(.vertical, 11)
             .background(Theme.bubble, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
             .opacity(pending || cancelled ? 0.6 : 1)
-            if !note.isEmpty { Text(note).font(.ui(12)).foregroundStyle(Theme.faint) }
+            if !note.isEmpty {
+                HStack(spacing: 10) {
+                    Text(note).foregroundStyle(Theme.faint).multilineTextAlignment(.trailing)
+                    if let onRetry { Button("Ещё раз", action: onRetry).accessibilityIdentifier("sendAgain") }
+                    if let onCancel { Button("Отменить", action: onCancel).accessibilityIdentifier("cancelSend") }
+                }
+                .font(.ui(12)).buttonStyle(.plain).foregroundStyle(Theme.dim)
+            }
         }
         .frame(maxWidth: .infinity, alignment: .trailing)
         .padding(.leading, 56)
@@ -945,9 +963,8 @@ struct NewChatView: View {
                     model.path.removeLast()
                 }
             } catch {
-                sent = nil
-                model.addDraft("new", typed)
-                model.alert = "Не создалась вкладка: \(error.localizedDescription)"
+                await model.loadTabs(at)
+                if tok == token, case .new = model.path.last { model.path.removeLast() }
             }
         }
     }

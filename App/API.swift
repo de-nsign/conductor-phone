@@ -112,6 +112,13 @@ final class API: @unchecked Sendable {
         try await run(try request(path, on: base, timeout: timeout))
     }
 
+    func postRequest(_ path: String, on base: URL) throws -> URLRequest {
+        var r = try request(path, on: base, timeout: API.postTimeout)
+        r.httpMethod = "POST"
+        r.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        return r
+    }
+
     func post(_ path: String, _ body: JSON, timeout: TimeInterval = API.postTimeout) async throws -> JSON {
         var r = try request(path, timeout: timeout)
         r.httpMethod = "POST"

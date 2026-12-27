@@ -46,6 +46,7 @@ struct WorkspacesView: View {
                 Text(search.isEmpty ? "Открытых вкладок нет" : "Ничего не нашлось")
                     .font(.ui(15)).foregroundStyle(Theme.dim).frame(maxWidth: .infinity).padding(.top, 60).plainRow()
             }
+            ForEach(model.strays) { UnsentRow(item: $0).plainRow() }
             ForEach(model.computers.filter { $0.connected && model.isOff($0.id) }) { c in
                 if !model.pcLabel(c.id).isEmpty {
                     Text("\(c.label): \(model.offText(c.id))").font(.ui(13)).foregroundStyle(Theme.dim).padding(.vertical, 4)

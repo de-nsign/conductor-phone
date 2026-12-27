@@ -22,6 +22,11 @@ final class Push: NSObject, UIApplicationDelegate, @preconcurrency UNUserNotific
         Push.model?.metric("уведомления: \(error.localizedDescription)")
     }
 
+    func application(_ application: UIApplication, handleEventsForBackgroundURLSession id: String, completionHandler: @escaping () -> Void) {
+        Courier.finished = completionHandler
+        Courier.shared.wakeUp()
+    }
+
     static func attach(_ m: AppModel) {
         guard model !== m else { return }
         model = m
