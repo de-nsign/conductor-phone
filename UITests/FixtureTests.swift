@@ -30,6 +30,7 @@ final class FixtureTests: XCTestCase {
         if !row.waitForExistence(timeout: 5) { for _ in 0..<3 where !row.exists { app.swipeUp(); sleep(1) } }
         for _ in 0..<4 where !row.exists { app.swipeDown(); sleep(1) }
         XCTAssertTrue(row.waitForExistence(timeout: 10), "нет вкладки \(title)")
+        if row.frame.maxY > app.frame.height - 120 { app.swipeUp(); sleep(1) }
         row.tap()
         XCTAssertTrue(el("chatTitle").waitForExistence(timeout: 10), "чат не открылся")
         sleep(3)
@@ -72,6 +73,14 @@ final class FixtureTests: XCTestCase {
         ask.buttons.element(boundBy: ask.buttons.count - 1).tap()
     }
 
+    func hold(_ row: XCUIElement) {
+        for secs in [2.0, 3.0, 4.0] {
+            row.press(forDuration: secs)
+            if !el("chatTitle").waitForExistence(timeout: 3) { return }
+            back(); sleep(2)
+        }
+    }
+
     func testTabMenu() {
         let title = "Письмо поставщику"
         let row = el("tab-\(title)")
@@ -91,7 +100,7 @@ final class FixtureTests: XCTestCase {
         XCTAssertTrue(row.waitForExistence(timeout: 20)); sleep(4)
         XCTAssertTrue(row.label.contains("уведомления включены"), "после перезапуска колокольчик пропал")
 
-        row.press(forDuration: 2)
+        hold(row)
         XCTAssertTrue(app.buttons["Выключить уведомления"].waitForExistence(timeout: 5), "нет меню по долгому нажатию")
         for b in ["Переименовать", "Отметить непрочитанной", "Архивировать"] { XCTAssertTrue(app.buttons[b].exists, "в меню нет «\(b)»") }
         XCTAssertFalse(app.buttons["Остановить агента"].exists, "у свободной вкладки нечего останавливать")
@@ -101,12 +110,12 @@ final class FixtureTests: XCTestCase {
         sleep(1)
         XCTAssertTrue(row.label.contains("непрочитано"), "не отметилась непрочитанной: \(row.label)")
 
-        row.press(forDuration: 2)
+        hold(row)
         app.buttons["Выключить уведомления"].tap()
         sleep(6)
         XCTAssertFalse(row.label.contains("уведомления включены"), "колокольчик не выключился")
 
-        row.press(forDuration: 2)
+        hold(row)
         app.buttons["Переименовать"].tap()
         let field = app.alerts.textFields.firstMatch
         XCTAssertTrue(field.waitForExistence(timeout: 5), "нет поля имени")
@@ -121,8 +130,7 @@ final class FixtureTests: XCTestCase {
         shot("55-renamed")
 
         let live = el("tab-Проверка разделов: ход идёт")
-        live.press(forDuration: 2)
-        if el("chatTitle").waitForExistence(timeout: 3) { back(); sleep(2); live.press(forDuration: 3) }
+        hold(live)
         XCTAssertTrue(app.buttons["Остановить агента"].waitForExistence(timeout: 5), "работающего агента не остановить из меню")
         sleep(1)
         shot("56-menu-working")
@@ -265,13 +273,10 @@ final class FixtureTests: XCTestCase {
     func testVoiceKept() {
         open("Выделение текста")
         el("mic").tap(); sleep(1); el("recSend").tap()
-        XCTAssertTrue(app.alerts.firstMatch.waitForExistence(timeout: 10), "о сбое не сказано")
-        app.alerts.buttons.firstMatch.tap()
-        XCTAssertTrue(el("voiceRetry").waitForExistence(timeout: 5), "запись потерялась")
-        shot("18-voice-kept")
-        el("voiceRetry").tap()
-        XCTAssertTrue(app.textViews.containing(NSPredicate(format: "value CONTAINS 'Проверка голоса'")).firstMatch.waitForExistence(timeout: 10)
+        shot("18-voice-sending")
+        XCTAssertTrue(app.textViews.containing(NSPredicate(format: "value CONTAINS 'Проверка голоса'")).firstMatch.waitForExistence(timeout: 20)
                       || app.staticTexts["Проверка голоса"].exists, "запись не ушла со второго раза")
+        XCTAssertFalse(app.alerts.firstMatch.exists, "окно с ошибкой")
         XCTAssertFalse(el("voiceRetry").exists, "отправленная запись осталась")
     }
 
@@ -296,9 +301,10 @@ final class FixtureTests: XCTestCase {
 
     func testWaiting() {
         let row = el("tab-Статьи для блога")
-        XCTAssertTrue(row.waitForExistence(timeout: 20), "нет ждущей вкладки")
-        XCTAssertTrue(row.label.contains("Waiting"), "ждущая выглядит свободной: \(row.label)")
         XCTAssertFalse(el("tab-Письмо поставщику").label.contains("Waiting"), "свободная выглядит ждущей")
+        for _ in 0..<3 where !row.waitForExistence(timeout: 5) { app.swipeUp(); sleep(1) }
+        XCTAssertTrue(row.waitForExistence(timeout: 10), "нет ждущей вкладки")
+        XCTAssertTrue(row.label.contains("Waiting"), "ждущая выглядит свободной: \(row.label)")
         shot("30-list-waiting")
         open("Статьи для блога")
         XCTAssertTrue(el("tasksBar").label.contains("2 background tasks running"), "в чате не видно ожидания: \(el("tasksBar").label)")
@@ -671,6 +677,90 @@ final class FixtureTests: XCTestCase {
         XCTAssertFalse(row.label.contains("непрочитано"), "после перезапуска снова непрочитано")
     }
 
+    func testOutbox() {
+        func net(_ m: String) -> [String: [String]] { (try? JSONSerialization.jsonObject(with: Data(get("/net/" + m).utf8))) as? [String: [String]] ?? [:] }
+        func say(_ t: String) {
+            el("composerField").tap(); el("composerField").typeText(t)
+            el("sendButton").tap()
+            XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", t)).firstMatch.waitForExistence(timeout: 5) || app.textViews.matching(NSPredicate(format: "value CONTAINS %@", t)).firstMatch.exists, "нет в ленте: \(t)")
+        }
+        func note(_ t: String, _ secs: TimeInterval = 15) -> Bool { app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", t)).firstMatch.waitForExistence(timeout: secs) }
+        func calm(_ when: String) { XCTAssertFalse(app.alerts.firstMatch.exists, "\(when): окно с ошибкой"); XCTAssertFalse(fieldText().contains("сообщение"), "\(when): текст вернулся в поле") }
+        func got(_ want: [String], _ when: String) {
+            for _ in 0..<30 where net("got")["got"] != want { sleep(1) }
+            XCTAssertEqual(net("got")["got"], want, when)
+        }
+        open("Картинки агента")
+        _ = net("fail")
+        say("сообщение раз")
+        XCTAssertTrue(note("уйдёт само"), "сбой Мака: нет пометки"); calm("сбой Мака")
+        _ = net("off")
+        say("сообщение два")
+        sleep(3); calm("нет связи"); shot("120-no-link")
+        app.terminate()
+        _ = net("hold")
+        app.launch()
+        XCTAssertTrue(el("tab-Картинки агента").waitForExistence(timeout: 30))
+        open("Картинки агента")
+        XCTAssertTrue(note("ждёт доставки"), "принятое Маком не помечено")
+        XCTAssertEqual(net("got")["held"], ["сообщение раз", "сообщение два"], "после перезапуска не по порядку или дважды")
+        shot("121-waiting"); look("light"); shot("122-waiting-light"); look("dark")
+        say("сообщение три")
+        sleep(4)
+        app.buttons.matching(identifier: "cancelSend").allElementsBoundByIndex.last?.tap()
+        sleep(3)
+        XCTAssertEqual(fieldText(), "сообщение три", "снятое не вернулось в поле")
+        XCTAssertEqual(net("got")["held"], ["сообщение раз", "сообщение два"], "снятое осталось на Маке")
+        shot("123-cancelled")
+        _ = net("ok")
+        got(["сообщение раз", "сообщение два"], "доставлено не всё или не по порядку")
+        XCTAssertTrue(app.staticTexts["ждёт доставки: Кондуктор не отвечает"].waitForNonExistence(timeout: 10), "пометка осталась")
+        shot("124-delivered")
+
+        _ = net("off")
+        el("sendButton").tap(); sleep(2)
+        XCUIDevice.shared.press(.home); sleep(4)
+        _ = net("ok")
+        got(["сообщение раз", "сообщение два", "сообщение три"], "свёрнутое приложение не дослало")
+        app.activate(); sleep(5)
+        got(["сообщение раз", "сообщение два", "сообщение три"], "вернулись, и ушло второй раз")
+        calm("досылка"); shot("125-back")
+
+        let first = ["сообщение раз", "сообщение два", "сообщение три"], photo = "@⟦camera.jpg⟧(.context%2Fcamera.jpg)"
+        _ = net("hold")
+        say("да"); sleep(1); say("да"); sleep(6)
+        XCTAssertEqual(net("got")["held"], ["да", "да"], "одинаковые: на Маке не оба")
+        shot("126-same-twice")
+        _ = net("ok")
+        got(first + ["да", "да"], "одинаковые дошли не оба")
+
+        _ = get("/voice/fast"); defer { _ = get("/voice/fail") }
+        _ = net("off")
+        el("plusMenu").tap(); app.buttons["Снять камерой"].tap(); sleep(2)
+        el("composerField").tap(); el("composerField").typeText("глянь"); el("sendButton").tap()
+        el("mic").tap(); sleep(1); el("recSend").tap(); sleep(3)
+        XCTAssertFalse(app.alerts.firstMatch.exists, "фото и голос без связи: окно с ошибкой")
+        shot("127-photo-voice-off")
+        app.terminate(); _ = net("ok"); app.launch()
+        let all = first + ["да", "да", "глянь " + photo, "Проверка голоса"]
+        got(all, "фото и голос после закрытия не дошли")
+
+        open("Картинки агента")
+        _ = net("off")
+        el("plusMenu").tap(); app.buttons["Снять камерой"].tap(); sleep(2)
+        el("composerField").tap(); el("composerField").typeText("снимок"); el("sendButton").tap()
+        XCTAssertTrue(note("уйдёт само"), "нет пометки без связи")
+        app.buttons.matching(identifier: "cancelSend").allElementsBoundByIndex.last?.tap(); sleep(2)
+        XCTAssertEqual(fieldText(), "снимок", "снятое не вернулось в поле")
+        XCTAssertTrue(app.buttons["Убрать"].exists, "снятое фото не вернулось")
+        shot("128-photo-back")
+        _ = net("ok"); sleep(12)
+        got(all, "отменённое ушло")
+        el("sendButton").tap()
+        got(all + ["снимок " + photo], "возвращённое не отправилось")
+        calm("в конце"); shot("129-end")
+    }
+
     func testTables() {
         func pass(_ tag: String) {
             open("Широкие таблицы")
@@ -784,11 +874,11 @@ final class FixtureTests: XCTestCase {
 
         el("mic").tap(); recRow("перед стрелкой"); sleep(1)
         el("recSend").tap()
-        XCTAssertTrue(el("sendButton").waitForExistence(timeout: 3), "нет стрелки, пока распознаётся")
-        XCTAssertFalse(el("sendButton").isEnabled, "отправку можно нажать второй раз")
+        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'голосовое'")).firstMatch.waitForExistence(timeout: 3)
+                      || app.textViews.matching(NSPredicate(format: "value CONTAINS 'голосовое'")).firstMatch.exists, "голосового нет в ленте, пока распознаётся")
         shot("23-voice-sending")
-        XCTAssertTrue(gone("sendButton", 20), "голосовое не ушло")
         XCTAssertTrue(el("stopButton").waitForExistence(timeout: 5), "после отправки нет остановки агента")
+        for _ in 0..<40 where voiceSends() - before < 1 { usleep(500_000) }
         sleep(2)
         shot("24-voice-sent")
         XCTAssertEqual(voiceSends() - before, 1, "стрелка отправила не один раз")
@@ -797,7 +887,8 @@ final class FixtureTests: XCTestCase {
         el("recPause").tap()
         XCTAssertTrue(el("sendButton").waitForExistence(timeout: 3), "нет стрелки после паузы")
         el("sendButton").tap()
-        XCTAssertTrue(gone("sendButton", 20), "голосовое не ушло после паузы и стрелки")
+        XCTAssertTrue(gone("sendButton", 5), "поле не освободилось после паузы и стрелки")
+        for _ in 0..<40 where voiceSends() - before < 2 { usleep(500_000) }
         sleep(2)
         XCTAssertEqual(voiceSends() - before, 2, "стрелка во время распознавания отправила не один раз")
 

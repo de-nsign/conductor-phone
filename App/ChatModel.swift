@@ -44,7 +44,7 @@ final class Entry: Identifiable {
     }
 }
 
-struct QueueItem: Identifiable, Equatable { var id: String; var text: String; var failed: Bool }
+struct QueueItem: Identifiable, Equatable { var id: String; var text: String; var failed: Bool; var wait = false; var tries = 0; var key = ""; var why = ""; var answer = false }
 
 enum Row: Identifiable {
     case entry(Entry)
@@ -245,8 +245,8 @@ final class ChatModel {
     }
 
     private func setQueue(_ r: JSON) {
-        let list = r.a("queue").map { QueueItem(id: $0.s("id") ?? UUID().uuidString, text: $0.s("text") ?? "", failed: $0.b("failed")) }
-        for it in list { app?.matchOut(sid, it.text) }
+        let list = r.a("queue").map { QueueItem(id: $0.s("id") ?? UUID().uuidString, text: $0.s("text") ?? "", failed: $0.b("failed"), wait: $0.b("wait"), tries: $0.i("tries") ?? 0, key: $0.s("key") ?? "", why: $0.s("why") ?? "", answer: $0.b("answer")) }
+        for it in list { app?.matchOut(sid, it.text, key: it.key) }
         if list != queue { queue = list; version += 1 }
         let a = r.s("archived")
         if a != archived { archived = a }

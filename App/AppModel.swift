@@ -9,6 +9,32 @@ enum Route: Hashable {
     case doc(DocRef)
 }
 
+struct Pic: Codable, Equatable { var file: String; var name: String; var ws: String; var mention: String? = nil }
+
+struct Parcel { var typed: String; var up: [Pic] = []; var voice: String? = nil; var mode = "steer" }
+
+enum Keep {
+    static let dir: URL = {
+        let u = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("out", isDirectory: true)
+        try? FileManager.default.createDirectory(at: u, withIntermediateDirectories: true)
+        return u
+    }()
+    static func url(_ name: String) -> URL { dir.appendingPathComponent(name) }
+    static func save(_ d: Data) -> String? {
+        let n = UUID().uuidString + ".jpg"
+        return (try? d.write(to: url(n), options: .atomic)) == nil ? nil : n
+    }
+
+    static func take(_ from: URL) -> String? {
+        let n = UUID().uuidString + ".m4a"
+        return (try? FileManager.default.moveItem(at: from, to: url(n))) == nil ? nil : n
+    }
+    static func drop(_ name: String) { if !name.isEmpty { try? FileManager.default.removeItem(at: url(name)) } }
+    static func sweep(_ keep: Set<String>) {
+        for n in (try? FileManager.default.contentsOfDirectory(atPath: dir.path)) ?? [] where !keep.contains(n) { drop(n) }
+    }
+}
+
 struct Outgoing: Identifiable, Codable, Equatable {
     var id: String
     var path: String
@@ -21,7 +47,20 @@ struct Outgoing: Identifiable, Codable, Equatable {
     var draft: String
     var at: Double
     var state: String = "up"
-    var norm: String { AppModel.norm(text) }
+    var json: String? = nil
+    var why: String? = nil
+    var up: [Pic]? = nil
+    var voice: String? = nil
+    var payload: JSON {
+        var b: JSON = json.flatMap { try? JSONSerialization.jsonObject(with: Data($0.utf8)) as? JSON } ?? body
+        b["key"] = id
+        if path == "/api/new" { b["ack"] = "1" }
+        return b
+    }
+    var norm: String { AppModel.norm(text.isEmpty ? typed : text) }
+
+    var shown: String { [norm, voice == nil ? "" : "🎤 голосовое"].filter { !$0.isEmpty }.joined(separator: " ") }
+    var names: [String] { up?.map(\.name) ?? files }
 }
 
 @MainActor @Observable
@@ -66,11 +105,16 @@ final class AppModel {
     private var chats: [String: ChatModel] = [:]
     private var fails = 0
     private var wsAt = Date.distantPast
+    var attached: [String: [Attachment]] = [:]
+    var hearing: [String: URL] = [:]
+    @ObservationIgnored private var undone: Set<String> = []
+    @ObservationIgnored private var delivering: Set<String> = []
+    @ObservationIgnored private var loads: [String: Task<JSON, Error>] = [:]
     private var sendTail: [String: Task<Void, Never>] = [:]
     private var loop: Task<Void, Never>?
     let uiTest = ProcessInfo.processInfo.arguments.contains("-uitest")
 
-    static let outboxTTL: Double = 5 * 3600
+    static let outboxTTL: Double = 13 * 86400
 
     init() {
         let d = UserDefaults.standard
@@ -78,6 +122,8 @@ final class AppModel {
         marked = Set(d.stringArray(forKey: "phone.marked") ?? [])
         drafts = (d.dictionary(forKey: "phone.drafts") as? [String: String]) ?? [:]
         if let data = d.data(forKey: "phone.outbox"), let v = try? JSONDecoder().decode([Outgoing].self, from: data) { out = v }
+        undone = Set(out.filter { $0.state == "cancel" }.map(\.id))
+        Keep.sweep(Set(out.flatMap { ($0.up ?? []).map(\.file) + [$0.voice].compactMap { $0 } }))
         if let data = try? Data(contentsOf: Self.modelsFile), let r = (try? JSONSerialization.jsonObject(with: data)) as? JSON { setModels(r) }
 
         if let data = try? Data(contentsOf: Self.tabsFile), let r = (try? JSONSerialization.jsonObject(with: data)) as? JSON {
@@ -247,6 +293,7 @@ final class AppModel {
             own = fresh
             setComputers(r.a("computers").map(Computer.init).filter { $0.main || !$0.id.isEmpty })
             merge()
+            setUnsent(r.a("unsent"))
             let warn = r.s("ui") ?? ""
             if warn != uiWarn { uiWarn = warn }
             let l = Limits(r.o("limits"))
@@ -312,6 +359,7 @@ final class AppModel {
     func moved(_ old: String, to id: String, _ c: ChatModel) {
         guard now(id) != old else { return }
         chats[id] = c; chats[old] = nil; moves[old] = id
+        if let a = attached.removeValue(forKey: old) { attached[id, default: []] += a }
     }
     func isOpen(_ sid: String) -> Bool { if case .chat(let s) = path.last { return now(s) == now(sid) }; return false }
 
@@ -454,96 +502,316 @@ final class AppModel {
         let s = mention.stringByReplacingMatches(in: t, range: NSRange(t.startIndex..., in: t), withTemplate: "")
         return s.split(whereSeparator: \.isWhitespace).joined(separator: " ")
     }
+    nonisolated static func names(_ t: String) -> [String] {
+        mention.matches(in: t, range: NSRange(t.startIndex..., in: t)).compactMap { Range($0.range, in: t).map { String(t[$0].dropFirst(2).prefix { $0 != "⟧" }) } }
+    }
     private func keepOutbox() {
         UserDefaults.standard.set(try? JSONEncoder().encode(out.filter { $0.state != "ok" }), forKey: "phone.outbox")
     }
-    private func setState(_ key: String, _ s: String) {
-        if let i = out.firstIndex(where: { $0.id == key }), out[i].state != s { out[i].state = s }
+    private func edit(_ key: String, _ f: (inout Outgoing) -> Void) {
+        if let i = out.firstIndex(where: { $0.id == key }), out[i].state != "cancel" { f(&out[i]) }
     }
+    private func setState(_ key: String, _ s: String) { if out.first(where: { $0.id == key })?.state != s { edit(key) { $0.state = s } } }
     private func dropOut(_ key: String) { out.removeAll { $0.id == key }; keepOutbox() }
 
-    func matchOut(_ sid: String, _ text: String) {
+    func matchOut(_ sid: String, _ text: String, key: String = "") {
         let n = AppModel.norm(text)
-        if let o = out.first(where: { $0.sid == sid && $0.norm == n }) { dropOut(o.id) }
+        if let o = out.first(where: { key.isEmpty ? $0.sid == sid && $0.state == "ok" && $0.norm == n : $0.id == key && $0.state != "cancel" }) { dropOut(o.id) }
     }
-    func outgoing(_ sid: String) -> [Outgoing] { out.filter { $0.sid == sid } }
+    func outgoing(_ sid: String) -> [Outgoing] { out.filter { $0.sid == sid && $0.state != "cancel" } }
 
-    func send(sid: String, typed: String, mentions: [String], files: [String], mode: String) {
-        let text = ([typed] + mentions).filter { !$0.isEmpty }.joined(separator: " ")
-        guard !text.isEmpty else { return }
+    func send(sid: String, _ p: Parcel) {
         let key = API.newKey()
-        let o = Outgoing(id: key, path: "/api/tabs/\(sid)/send", sid: sid, text: text, typed: typed, files: files,
-                         body: ["text": text, "mode": mode, "key": key], draft: sid, at: Date.now.timeIntervalSince1970)
+        let o = Outgoing(id: key, path: "/api/tabs/\(sid)/send", sid: sid, text: "", typed: p.typed, files: p.up.map(\.name),
+                         body: ["text": "", "mode": p.mode, "key": key, "hold": "1"], draft: sid, at: Date.now.timeIntervalSince1970, up: p.up, voice: p.voice)
+        out.append(o); keepOutbox()
+        enqueue(o)
+    }
+
+    func sendAnswer(sid: String, _ body: JSON, text: String) {
+        guard let d = try? JSONSerialization.data(withJSONObject: body) else { return }
+        var o = Outgoing(id: API.newKey(), path: "/api/tabs/\(sid)/answer", sid: sid, text: text, typed: text, files: [], body: [:], draft: sid, at: Date.now.timeIntervalSince1970)
+        o.json = String(decoding: d, as: UTF8.self)
         out.append(o); keepOutbox()
         enqueue(o)
     }
 
     private func enqueue(_ o: Outgoing) {
-        let pc = o.pc ?? o.sid.map(pc) ?? ""
-        let prev = sendTail[pc]
-        sendTail[pc] = Task { [weak self] in
+        guard delivering.insert(o.id).inserted else { return }
+        let chat = o.sid.map(now) ?? o.id
+        let prev = sendTail[chat]
+        sendTail[chat] = Task { [weak self] in
             await prev?.value
             await self?.deliver(o)
+            self?.delivering.remove(o.id)
         }
     }
 
     private func deliver(_ o: Outgoing) async {
+        let at = o.pc ?? o.sid.map(pc) ?? ""
         do {
+            let r = try await persist(o.id, pc: at) {}
             if o.path == "/api/new" {
-                _ = try await create(o.body, pc: o.pc ?? "") { _ in }
-                dropOut(o.id); await loadTabs(o.pc ?? "")
+                Task { [weak self] in
+                    do { _ = try await self?.follow(o, r, pc: at) { _ in }; self?.dropOut(o.id); await self?.loadTabs(at) }
+                    catch { self?.refused(o.id, error) }
+                }
                 return
             }
-            let where_ = o.sid.map(pc) ?? ""
-            let r = try await api(pc: where_).act(o.path, o.body, forever: true, onRetry: { [weak self] in
-                Task { @MainActor in self?.setState(o.id, "net") }
-            })
-            if r.s("via") == "direct" { alert = "Ушло напрямую, мимо окна Кондуктора: \(r.s("why") ?? "")" }
-            setState(o.id, "ok"); keepOutbox()
-            Task { [weak self] in try? await Task.sleep(for: .seconds(20)); self?.dropOut(o.id) }
-            await loadTabs(where_)
-            if let sid = o.sid { await chats[sid]?.poll() }
-        } catch is CancellationError {} catch {
-            dropOut(o.id)
-            if (error as? APIError)?.status == 404, o.sid != nil {
-                addDraft("new", o.typed)
-                alert = "Вкладку закрыли, пока сообщение не ушло. Текст в «Новом чате»: «\(o.typed.prefix(60))»"
-                return
+            if ["sent", "cancelled"].contains(r.s("state") ?? "") { dropOut(o.id) } else {
+                setState(o.id, "ok"); keepOutbox()
+                Task { [weak self] in try? await Task.sleep(for: .seconds(20)); self?.dropOut(o.id) }
             }
-            addDraft(o.draft, o.typed)
-            alert = "Не отправилось, текст вернул в поле: \(error.localizedDescription)"
+            await loadTabs(at)
+            if let sid = o.sid { await chats[now(sid)]?.poll() }
+        } catch { refused(o.id, error) }
+    }
+    private func refused(_ id: String, _ error: Error) {
+        guard let o = out.first(where: { $0.id == id }), o.state != "cancel" else { return }
+
+        if error is CancellationError || o.path.hasSuffix("/answer") && o.text.isEmpty || (error as? APIError)?.status == 410 { dropOut(id); return }
+        edit(id) { $0.state = "stuck"; $0.why = error.localizedDescription }
+        keepOutbox()
+    }
+
+    private func carry<T>(_ id: String, _ api: API, limit: Int = .max, _ lost: @escaping @Sendable () -> Void, _ fn: () async throws -> T) async throws -> T {
+        var bad = 0
+        while true {
+            do {
+                let r = try await api.again(forever: true, onRetry: { [weak self] in lost(); Task { @MainActor in self?.stall(id) } }) {
+                    if undone.contains(id) { throw CancellationError() }
+                    return try await fn()
+                }
+                if undone.contains(id) { throw CancellationError() }
+                return r
+            } catch let e as APIError where (e.status ?? 0) >= 500 && bad + 1 < limit {
+                bad += 1
+                stall(id); lost()
+                try await Task.sleep(for: .seconds(min(60, 5 * bad)))
+            }
         }
     }
 
-    func sendNew(ws: String?, repo: String? = nil, pc: String = "", typed: String, mentions: [String], files: [String], model: String?, effort: String?,
+    private func stall(_ id: String) {
+        setState(id, "net")
+        guard let sid = out.first(where: { $0.id == id })?.sid else { return }
+        for o in out where o.sid == sid && o.state == "up" { setState(o.id, "net") }
+    }
+
+    private func persist(_ id: String, pc: String, lost: @escaping @Sendable () -> Void) async throws -> JSON {
+        let api = api(pc: pc)
+        guard let o = out.first(where: { $0.id == id }) else { throw CancellationError() }
+        if let v = o.voice {
+            let t = try await carry(id, self.api, lost) { try await self.voice.text(Keep.url(v), patient: false) }
+            edit(id) { $0.typed = [$0.typed, t].filter { !$0.isEmpty }.joined(separator: " "); $0.voice = nil }
+            keepOutbox(); Keep.drop(v)
+        }
+        for (i, p) in (o.up ?? []).enumerated() where p.mention == nil {
+            let r = try await carry(id, api, lost) { try await self.load(p, pc: pc) }
+            edit(id) { $0.up?[i].mention = r.s("mention"); $0.up?[i].name = r.s("name") ?? p.name }
+            keepOutbox()
+        }
+        if o.up != nil || o.voice != nil {
+            edit(id) { x in
+                x.text = ([x.typed] + (x.up ?? []).compactMap(\.mention)).filter { !$0.isEmpty }.joined(separator: " ")
+                x.body["text"] = x.text
+            }
+            keepOutbox()
+        }
+        guard let ready = out.first(where: { $0.id == id }) else { throw CancellationError() }
+        return try await carry(id, api, limit: pc.isEmpty ? .max : 3, lost) { try await api.post(ready.path, ready.payload) }
+    }
+
+    private func load(_ p: Pic, pc: String) async throws -> JSON {
+        let k = "\(pc)|\(p.ws)|\(p.file)"
+        if let t = loads[k] { return try await t.value }
+        let api = api(pc: pc)
+        let t = Task { () async throws -> JSON in
+            defer { loads[k] = nil }
+            guard let d = try? Data(contentsOf: Keep.url(p.file)) else { throw APIError(message: "фото не сохранилось на телефоне", status: 400) }
+            return try await api.postBlob("/api/attach?ws=\(q(p.ws))&name=\(q(p.name))", d, type: "image/jpeg")
+        }
+        loads[k] = t
+        return try await t.value
+    }
+
+    func upload(_ key: String, _ id: UUID, ws: String, pc: String) {
+        func change(_ f: (inout Attachment) -> Void) { if let i = attached[key]?.firstIndex(where: { $0.id == id }) { f(&attached[key]![i]) } }
+        change { $0.state = "up"; $0.mention = nil; $0.pc = pc; $0.ws = ws }
+        guard let a = attached[key]?.first(where: { $0.id == id }) else { return }
+
+        let mine = { [weak self] in self?.attached[key]?.first { $0.id == id }.map { $0.pc == pc && $0.ws == ws } ?? false }
+        Task {
+            do {
+                let r = try await api(pc: pc).again {
+                    guard mine() else { throw CancellationError() }
+                    return try await self.load(Pic(file: a.file, name: a.name, ws: ws), pc: pc)
+                }
+                if mine() { change { $0.state = "ok"; $0.mention = r.s("mention"); $0.name = r.s("name") ?? a.name } }
+            } catch { if mine() { change { $0.state = "err" } } }
+        }
+    }
+
+    func giveBack(_ key: String, _ p: Parcel) {
+        let r = NSRange(p.typed.startIndex..., in: p.typed)
+        let links = AppModel.mention.matches(in: p.typed, range: r).compactMap { Range($0.range, in: p.typed).map { String(p.typed[$0]) } }
+        let typed = links.isEmpty ? p.typed : AppModel.norm(p.typed)
+        if !typed.isEmpty { addDraft(key, typed) }
+        for m in links { attached[key, default: []].append(Attachment(name: String(m.dropFirst(2).prefix { $0 != "⟧" }), state: "ok", mention: m, anywhere: true)) }
+        for x in p.up {
+            let img = UIImage(contentsOfFile: Keep.url(x.file).path)
+            attached[key, default: []].append(Attachment(image: img?.preparingThumbnail(of: CGSize(width: 180, height: 180)), name: x.name, state: x.mention == nil ? "err" : "ok",
+                                                         file: x.file, ws: x.ws, mention: x.mention, anywhere: img == nil))
+        }
+        if let v = p.voice {
+            let to = Voice.file(for: key)
+            if (try? FileManager.default.moveItem(at: Keep.url(v), to: to)) != nil { voice.keep(to) }
+        }
+    }
+
+    private(set) var unsent: [Unsent] = []
+    private func setUnsent(_ list: [JSON]) {
+        let l = list.map(Unsent.init)
+        if l != unsent { unsent = l }
+    }
+
+    var strays: [Unsent] {
+        let known = Set(unsent.map(\.key))
+        return unsent + out.filter { !known.contains($0.id) && $0.state != "cancel" && ($0.state == "stuck" || $0.sid == nil && $0.state == "net") }.map { Unsent($0, lost: api(pc: $0.pc ?? "").lost) }
+    }
+
+    func cancelOut(_ o: Outgoing) {
+        guard let o = out.first(where: { $0.id == o.id }) else { return }
+        let p = parcel(o)
+        undo(o.id) { [weak self] in self?.takeOut(o.draft, p) }
+        if o.path.hasSuffix("/answer") { if let s = o.sid { askAgain(s) }; return }
+        giveBack(o.draft, p)
+    }
+
+    private func takeOut(_ key: String, _ p: Parcel) {
+        let typed = AppModel.norm(p.typed)
+        if !typed.isEmpty, let r = draft(key).range(of: typed, options: .backwards) { setDraft(key, draft(key).replacingCharacters(in: r, with: "").trimmingCharacters(in: .whitespaces)) }
+        attached[key]?.removeAll { a in a.mention.map { p.typed.contains($0) || p.up.contains { $0.mention == a.mention } } ?? false }
+    }
+
+    func canCancel(_ o: Outgoing) -> Bool {
+        o.state == "stuck" || o.state == "net" && ((o.pc ?? o.sid.map(pc) ?? "").isEmpty || o.voice != nil || o.up?.contains { $0.mention == nil } == true)
+    }
+    private func parcel(_ o: Outgoing) -> Parcel {
+        var up = o.up ?? []
+        let at = o.pc ?? o.sid.map(pc) ?? ""
+        if !at.isEmpty { for i in up.indices { up[i].mention = nil } }
+        return Parcel(typed: o.up == nil && !o.text.isEmpty ? o.text : o.typed, up: up, voice: o.voice)
+    }
+
+    func askAgain(_ sid: String) { asks[sid]?.sent = false; Task { await loadTabs(pc(sid)) } }
+
+    private func undo(_ id: String, late: @escaping () -> Void = {}) {
+        guard let i = out.firstIndex(where: { $0.id == id }), out[i].state != "cancel" else { return }
+        undone.insert(id); out[i].state = "cancel"; keepOutbox()
+        settleUndo(out[i], late: late)
+    }
+    private func settleUndo(_ o: Outgoing, late: @escaping () -> Void = {}) {
+        let api = api(pc: o.pc ?? o.sid.map(pc) ?? "")
+        Task {
+            while true {
+                do {
+                    let r = try await api.again(forever: true) { try await api.post("/api/unsend", ["of": o.id, "key": API.newKey()]) }
+                    if !r.b("busy") { if r.b("sent") { late() }; break }
+                } catch let e as APIError { if (e.status ?? 0) < 500 { break } } catch { break }
+                try? await Task.sleep(for: .seconds(2))
+            }
+            dropOut(o.id); await loadTabs("")
+        }
+    }
+    func retryOut(_ id: String) {
+        guard let i = out.firstIndex(where: { $0.id == id }) else { return }
+        var o = out[i]
+        o.id = API.newKey(); o.state = "up"; o.why = nil; o.at = Date.now.timeIntervalSince1970
+        if o.body["key"] != nil { o.body["key"] = o.id }
+        out[i] = o; keepOutbox()
+        enqueue(o)
+    }
+
+    func unsend(_ id: String, key: String = "", pc: String = "") async -> Bool? {
+        while true {
+            do {
+                let r = try await api(pc: pc).act("/api/unsend", ["id": id, "of": key], timeout: 60)
+                if !r.b("busy") { return !r.b("sent") }
+                try? await Task.sleep(for: .seconds(1.5))
+            } catch let e as APIError { return e.status == 404 ? true : nil } catch { return nil }
+        }
+    }
+    func discard(_ u: Unsent) {
+        if u.local { undo(u.id); return }
+        Task { _ = await unsend(u.id, key: u.key); await loadTabs("") }
+    }
+    func toNewChat(_ u: Unsent) {
+        if u.local {
+            guard let o = out.first(where: { $0.id == u.id }) else { return }
+            undo(o.id); giveBack("new", parcel(o)); path.append(.new())
+            return
+        }
+        Task {
+            if await unsend(u.id, key: u.key) == true { giveBack("new", Parcel(typed: u.text)); path.append(.new()) }
+            await loadTabs("")
+        }
+    }
+
+    func handOff() {
+        let mine = out.filter { ["up", "net", "cancel"].contains($0.state) && ($0.pc ?? $0.sid.map(pc) ?? "").isEmpty }
+        guard !mine.isEmpty, let base = api.base ?? UserDefaults.standard.string(forKey: "phone.lastBase").flatMap(URL.init(string:)) else { return }
+        func file(_ n: String) -> String? { (try? Data(contentsOf: Keep.url(n)))?.base64EncodedString() }
+        var held = Set<String>()
+        let items = mine.compactMap { o -> JSON? in
+            if o.state == "cancel" { return ["path": "/api/unsend", "body": ["of": o.id]] }
+            if let s = o.sid, held.contains(s) { return nil }
+            var it: JSON = ["path": o.path, "body": o.payload]
+            if !o.path.hasSuffix("/answer"), o.voice != nil || o.up?.contains(where: { $0.mention == nil }) == true || o.text.isEmpty {
+                it["typed"] = o.typed
+                let up = (o.up ?? []).compactMap { p -> JSON? in p.mention.map { ["mention": $0] } ?? file(p.file).map { ["name": p.name, "ws": p.ws, "data": $0] } }
+                let said = o.voice.map(file)
+                if up.count < o.up?.count ?? 0 || said == .some(.none) { if let s = o.sid { held.insert(s) }; return nil }
+                if let said { it["voice"] = said }
+                it["up"] = up
+            }
+            return it
+        }
+        if !items.isEmpty { Courier.shared.send(api, base: base, ["items": items]) }
+    }
+
+    func sendNew(ws: String?, repo: String? = nil, pc: String = "", _ p: Parcel, model: String?, effort: String?,
                  agent: String, onNote: @escaping @Sendable (String) -> Void) async throws -> String {
-        let text = ([typed] + mentions).filter { !$0.isEmpty }.joined(separator: " ")
         let key = API.newKey()
-        var body = ["text": text, "agent": agent, "key": key]
+        var body = ["text": "", "agent": agent, "key": key]
         if let repo { body["repo"] = repo; UserDefaults.standard.set(repo, forKey: "newRepo"); UserDefaults.standard.set(pc, forKey: "newComputer") }
         if let ws { body["workspace_id"] = ws }
         if let model { body["model"] = model }
         if let effort { body["effort"] = effort }
-        let o = Outgoing(id: key, path: "/api/new", sid: nil, pc: pc, text: text, typed: typed, files: files, body: body,
-                         draft: "new", at: Date.now.timeIntervalSince1970)
+        let o = Outgoing(id: key, path: "/api/new", sid: nil, pc: pc, text: "", typed: p.typed, files: p.up.map(\.name), body: body,
+                         draft: "new", at: Date.now.timeIntervalSince1970, up: p.up, voice: p.voice)
         out.append(o); keepOutbox()
-        defer { dropOut(key) }
-        return try await create(body, pc: pc, onNote)
+        delivering.insert(key); defer { delivering.remove(key) }
+        do {
+            let gone = api(pc: pc).lost
+            let id = try await follow(o, try await persist(key, pc: pc) { onNote("\(gone), уйдёт само") }, pc: pc, onNote)
+            dropOut(key)
+            return id
+        } catch { refused(key, error); throw error }
     }
 
-    private func create(_ body: [String: String], pc: String, _ onNote: @escaping @Sendable (String) -> Void) async throws -> String {
+    private func follow(_ o: Outgoing, _ first: JSON, pc: String, _ onNote: @escaping @Sendable (String) -> Void) async throws -> String {
         let api = api(pc: pc), who = pc.isEmpty ? "Мак" : "Компьютер"
-        let lost: @Sendable () -> Void = { onNote("\(api.lost), повторяю…") }
-        var body = body
-        body["ack"] = "1"
-        var r = try await api.act("/api/new", body, forever: true, onRetry: lost)
-        let key = r.s("key") ?? body["key"] ?? ""
+        let lost: @Sendable () -> Void = { onNote("\(api.lost), уйдёт само") }
+        var r = first
         while r.s("state") == "creating" {
-            onNote(body["repo"] == nil ? "\(who) принял, создаётся вкладка…" : pc.isEmpty ? "Мак принял, создаётся рабочее место…" : "Компьютер принял, готовит папку задачи…")
+            onNote((r.i("tries") ?? 0) > 0 ? "\(who) принял, Кондуктор не отвечает: уйдёт само" : o.body["repo"] == nil ? "\(who) принял, создаётся вкладка…" : pc.isEmpty ? "Мак принял, создаётся рабочее место…" : "Компьютер принял, готовит папку задачи…")
             try await Task.sleep(for: .seconds(1))
-            r = try await api.again(forever: true, onRetry: lost) { try await api.get("/api/new?key=" + q(key)) }
+            if undone.contains(o.id) { throw CancellationError() }
+            r = try await api.again(forever: true, onRetry: lost) { try await api.get("/api/new?key=" + q(o.id)) }
         }
-        if r.s("state") == "failed" { throw APIError(message: r.s("error") ?? "Кондуктор не создал вкладку") }
+        if r.s("state") == "cancelled" { throw CancellationError() }
+        if r.s("state") == "failed" { throw APIError(message: r.s("error") ?? "чат не создался", status: pc.isEmpty ? 410 : 422) }
         let id = r.s("id") ?? ""
         setHome(id, pc)
         return id
@@ -551,13 +819,13 @@ final class AppModel {
 
     private func resendOutbox() {
         let now = Date.now.timeIntervalSince1970
-        let pending = out
-        out = []
-        for var o in pending {
-            if now - o.at > AppModel.outboxTTL || o.at > now + 60 { addDraft(o.draft, o.typed); continue }
-            o.state = "up"
-            out.append(o)
-            enqueue(o)
+        for o in out {
+            switch o.state {
+            case "ok", "stuck": continue
+            case "cancel": settleUndo(o)
+            default:
+                if now - o.at > AppModel.outboxTTL || o.at > now + 60 { edit(o.id) { $0.state = "stuck"; $0.why = "давно лежит" } } else { enqueue(o) }
+            }
         }
         keepOutbox()
     }

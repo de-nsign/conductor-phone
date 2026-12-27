@@ -147,12 +147,12 @@ final class Voice {
         Task { if await fits() { try? await ears.warm() } }
     }
 
-    func text(_ url: URL) async throws -> String {
+    func text(_ url: URL, patient: Bool = true) async throws -> String {
         let bg = UIApplication.shared.beginBackgroundTask(withName: "голос")
         defer { UIApplication.shared.endBackgroundTask(bg); rest() }
         if let t = await here(url) { return t }
         let t0 = Date.now, data = try Data(contentsOf: url)
-        let r = try await api.again { try await self.api.postBlob("/api/transcribe", data, type: "audio/mp4") }
+        let r = patient ? try await api.again { try await self.api.postBlob("/api/transcribe", data, type: "audio/mp4") } : try await api.postBlob("/api/transcribe", data, type: "audio/mp4")
         log("голос: Мак, \(Int(Date.now.timeIntervalSince(t0) * 1000)) мс")
         guard let t = r.s("text"), !t.isEmpty else { throw APIError(message: "речи не слышно") }
         return t
@@ -223,8 +223,10 @@ final class Voice {
         guard !kept.contains(where: { $0.url == url }), let s = Self.seconds(url) else { return }
         kept.append(Rec(url: url, seconds: s))
     }
+
+    func release(_ url: URL) { kept.removeAll { $0.url == url } }
     func forget(_ url: URL) {
-        kept.removeAll { $0.url == url }
+        release(url)
         try? FileManager.default.removeItem(at: url)
     }
     private func loadKept() {

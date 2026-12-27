@@ -144,20 +144,10 @@ struct AskCard: View {
 
     private func post(_ extra: JSON) {
         guard !st.sending else { return }
-        edit { $0.sending = true }
         var body: JSON = ["ids": qs.map(\.id)]
         body.merge(extra) { _, b in b }
-        let sid = tab.id
-        Task {
-            do {
-                _ = try await model.api(sid: sid).act("/api/tabs/\(sid)/answer", body)
-                edit { $0.sending = false; $0.sent = true }
-            } catch {
-                edit { $0.sending = false }
-                model.alert = "Ответ не ушёл: \(error.localizedDescription)"
-            }
-            await model.loadTabs()
-            await model.chat(sid).poll()
-        }
+        let said = (extra["answers"] as? [Any] ?? []).map { ($0 as? [String])?.joined(separator: "; ") ?? "\($0)" }.filter { !$0.isEmpty }.joined(separator: ", ")
+        edit { $0.sent = true }
+        model.sendAnswer(sid: tab.id, body, text: said)
     }
 }

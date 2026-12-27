@@ -24,17 +24,15 @@ struct ChatView: View {
                             Text("\(model.pcLabel(live.pc)): \(model.offText(live.pc))").font(.ui(12)).foregroundStyle(Theme.dim).accessibilityIdentifier("chatOff")
                         }
                         if !model.uiWarn.isEmpty, live.pc.isEmpty {
-                            Text("Сообщения уйдут мимо окна Кондуктора: \(model.uiWarn)").font(.ui(12)).foregroundStyle(Theme.yellow)
+                            Text("Сообщения ждут на Маке, до Кондуктора не дойти: \(model.uiWarn)").font(.ui(12)).foregroundStyle(Theme.yellow)
                         }
-                        if live.question != nil, !(model.asks[sid]?.sent ?? false) { AskCard(tab: live) }
+                        if live.question != nil, !(model.asks[sid].map { $0.sent && $0.key == live.question?.map(\.id).joined(separator: "\n") } ?? false) { AskCard(tab: live) }
                         if !live.tasks.isEmpty { TasksBar(tasks: live.tasks) }
                         Composer(draftKey: sid, wsId: live.workspaceId, pc: live.pc, placeholder: live.question != nil ? "Или напиши сообщение" : "Ask to make changes",
                                  modelLabel: model.modelLabel(live.model, live.effort, live.agent), modelIcon: live.agent == "claude", canStop: live.canStop,
                                  onModel: { showModels = true },
                                  onStop: { stop() },
-                                 onSend: { typed, mentions, files, mode in
-                                     model.send(sid: sid, typed: typed, mentions: mentions, files: files, mode: mode)
-                                 })
+                                 onSend: { model.send(sid: sid, $0); return true })
                     } else if chat.archived != nil { ArchivedBar(chat: chat) }
                 }
                 .padding(.horizontal, 12).padding(.bottom, live == nil && chat.archived == nil ? 0 : 6)
@@ -235,6 +233,15 @@ struct FeedView: View {
         if near != nearTop { nearTop = near }
     }
 
+    private func cancel(_ it: QueueItem) {
+        Task {
+            if await model.unsend(it.id, key: it.key, pc: model.pc(sid)) == true {
+                if it.answer { model.askAgain(sid) } else { model.giveBack(sid, Parcel(typed: it.text)) }
+            }
+            await chat.poll()
+        }
+    }
+
     var body: some View {
         ScrollViewReader { proxy in
         ScrollView(.vertical) {
@@ -250,7 +257,8 @@ struct FeedView: View {
                 }
                 if working { MatrixIcon(state: .working, size: 22).padding(.vertical, 4).accessibilityIdentifier("working") }
                 ForEach(chat.queue) { it in
-                    Bubble(text: AttributedString(it.text), note: it.failed ? "Кондуктор не смог отправить" : chat.archived == "place" ? "ждёт: рабочее место в архиве" : chat.archived != nil ? "ждёт: чат закрыт" : chat.paused ? "очередь на паузе" : model.pc(sid).isEmpty ? "в очереди Кондуктора" : "в очереди", pending: true)
+                    Bubble(text: AttributedString(it.wait ? AppModel.norm(it.text) : it.text), files: it.wait ? AppModel.names(it.text) : [], note: it.wait && !it.failed && chat.archived == nil ? (!it.why.isEmpty ? "ждёт доставки: \(it.why)" : it.tries > 0 ? "ждёт доставки: Кондуктор не отвечает" : "отправляется…") : it.failed ? "Кондуктор не смог отправить" : chat.archived == "place" ? "ждёт: рабочее место в архиве" : chat.archived != nil ? "ждёт: чат закрыт" : chat.paused ? "очередь на паузе" : model.pc(sid).isEmpty ? "в очереди Кондуктора" : "в очереди", pending: true,
+                           onCancel: it.wait && (it.tries > 0 || it.failed || chat.archived != nil) ? { cancel(it) } : nil)
                 }
                 if chat.paused && chat.archived == nil && !chat.queue.isEmpty {
                     Button("Продолжить очередь") {
@@ -262,9 +270,10 @@ struct FeedView: View {
                     .buttonStyle(.glass).frame(maxWidth: .infinity, alignment: .trailing)
                 }
                 ForEach(model.outgoing(sid)) { o in
-                    Bubble(text: AttributedString(o.norm), files: o.files,
-                           note: o.state == "ok" ? (o.body["mode"] == "queue" ? "в очереди" : "отправлено") : o.state == "net" ? "\(model.api(sid: sid).lost), повторяю…" : "отправляется…",
-                           pending: true)
+                    Bubble(text: AttributedString(o.shown), files: o.names,
+                           note: o.state == "ok" ? (o.body["mode"] == "queue" ? "в очереди" : "отправлено") : o.state == "net" ? "\(model.api(sid: sid).lost), уйдёт само" : o.state == "stuck" ? "не отправлено: \(o.why ?? "Мак не принял")" : "отправляется…",
+                           pending: true, onCancel: model.canCancel(o) ? { model.cancelOut(o) } : nil,
+                           onRetry: o.state == "stuck" ? { model.retryOut(o.id) } : nil)
                 }
                 if chat.stale && chat.loaded {
                     HStack(spacing: 8) { ProgressView().controlSize(.small); Text(model.isOff(model.pc(sid)) ? "\(model.api(sid: sid).lost), показана копия" : "Обновляю…").font(.ui(13)).foregroundStyle(Theme.faint) }
@@ -300,6 +309,9 @@ struct FeedView: View {
         }
         .task(id: nearTop) { earlier() }
         .onChange(of: chat.loadingEarlier) { _, _ in earlier() }
+
+        .onChange(of: model.outgoing(sid).count) { old, n in if n > old || stick { stick = true; proxy.scrollTo("bottom", anchor: .bottom) } }
+        .onChange(of: chat.queue) { _, _ in if stick { proxy.scrollTo("bottom", anchor: .bottom) } }
         .onChange(of: chat.rows.count) { _, _ in if stick { proxy.scrollTo("bottom", anchor: .bottom) } }
         .task(id: chat.loaded) {
             guard chat.loaded else { return }
@@ -549,6 +561,8 @@ struct Bubble: View {
     var note = ""
     var pending = false
     var cancelled = false
+    var onCancel: (() -> Void)? = nil
+    var onRetry: (() -> Void)? = nil
 
     private var shown: AttributedString {
         var t = text
@@ -569,7 +583,14 @@ struct Bubble: View {
             .padding(.horizontal, 16).padding(.vertical, 11)
             .background(Theme.bubble, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
             .opacity(pending || cancelled ? 0.6 : 1)
-            if !note.isEmpty { Text(note).font(.ui(12)).foregroundStyle(Theme.faint) }
+            if !note.isEmpty {
+                HStack(spacing: 10) {
+                    Text(note).foregroundStyle(Theme.faint).multilineTextAlignment(.trailing)
+                    if let onRetry { Button("Ещё раз", action: onRetry).accessibilityIdentifier("sendAgain") }
+                    if let onCancel { Button("Отменить", action: onCancel).accessibilityIdentifier("cancelSend") }
+                }
+                .font(.ui(12)).buttonStyle(.plain).foregroundStyle(Theme.dim)
+            }
         }
         .frame(maxWidth: .infinity, alignment: .trailing)
         .padding(.leading, 56)
@@ -821,7 +842,7 @@ struct NewChatView: View {
                          canStop: false, focusOnAppear: true,
                          header: { AnyView(picker) },
                          onModel: { showModels = true }, onStop: {},
-                         onSend: { typed, mentions, files, _ in send(typed, mentions, files) })
+                         onSend: send)
                 .padding(.horizontal, 12).padding(.bottom, 6)
             }
         }
@@ -915,20 +936,20 @@ struct NewChatView: View {
             .accessibilityIdentifier("repoPicker")
     }
 
-    private func send(_ typed: String, _ mentions: [String], _ files: [String]) {
+    private func send(_ p: Parcel) -> Bool {
         guard preset != nil || repo != nil else {
-            model.addDraft("new", typed); model.alert = "Выбери репо: список ещё не загрузился"; return
+            model.alert = "Выбери репо: список ещё не загрузился"; return false
         }
         if !pc.isEmpty, model.isOff(pc) {
-            model.addDraft("new", typed); model.alert = "\(model.pcLabel(pc)): \(model.offText(pc)). Подожди или выбери другой компьютер"; return
+            model.alert = "\(model.pcLabel(pc)): \(model.offText(pc)). Подожди или выбери другой компьютер"; return false
         }
-        sent = (typed, files); note = "отправляется…"
+        sent = ([p.typed, p.voice == nil ? "" : "🎤 голосовое"].filter { !$0.isEmpty }.joined(separator: " "), p.up.map(\.name)); note = "отправляется…"
         let tok = token
         let m = mdl
         let ws = preset, rp = preset == nil ? repo : nil, at = pc
         Task {
             do {
-                let id = try await model.sendNew(ws: ws, repo: rp, pc: at, typed: typed, mentions: mentions, files: files, model: m.model, effort: m.effort, agent: m.agent,
+                let id = try await model.sendNew(ws: ws, repo: rp, pc: at, p, model: m.model, effort: m.effort, agent: m.agent,
                                                  onNote: { n in Task { @MainActor in note = n } })
                 note = "готово, открываю…"
 
@@ -945,11 +966,11 @@ struct NewChatView: View {
                     model.path.removeLast()
                 }
             } catch {
-                sent = nil
-                model.addDraft("new", typed)
-                model.alert = "Не создалась вкладка: \(error.localizedDescription)"
+                await model.loadTabs(at)
+                if tok == token, case .new = model.path.last { model.path.removeLast() }
             }
         }
+        return true
     }
 }
 

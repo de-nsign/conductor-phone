@@ -1,7 +1,7 @@
 name: ios
 on:
   push:
-    branches: [main]
+    branches: [computers]
   workflow_dispatch:
 permissions:
   contents: read
@@ -46,18 +46,7 @@ jobs:
       max-parallel: 2
       matrix:
         include:
-          - { part: menu, tests: testTabMenu testPush testUnread }
-          - { part: pics, tests: testPictures testThumbs testModelSheet testPullUp }
-          - { part: sizes, tests: testWholePicture }
-          - { part: think, tests: testRussianThinking }
-          - { part: files, tests: testFiles }
-          - { part: restore, tests: testRestore }
-          - { part: blocks, tests: testTables testThinking testAsk }
-          - { part: main, tests: testUpdate testVoicePause }
           - { part: voice, tests: testVoiceKept testVoiceRow testWaiting }
-          - { part: done, tests: testDoneChat }
-          - { part: text, tests: testWholeTextAndPlus testList testNewCreates }
-          - { part: rest, tests: testLiveChat testNewChat }
           - { part: look, tests: testLight }
           - { part: pcs, tests: testComputers }
     steps:
