@@ -53,6 +53,7 @@ jobs:
           - { part: files, tests: testFiles }
           - { part: restore, tests: testRestore }
           - { part: blocks, tests: testTables testThinking testAsk }
+          - { part: outbox, tests: testOutbox }
           - { part: main, tests: testUpdate testVoicePause }
           - { part: voice, tests: testVoiceKept testVoiceRow testWaiting }
           - { part: done, tests: testDoneChat }

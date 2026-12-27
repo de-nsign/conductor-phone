@@ -31,7 +31,7 @@ struct WorkspacesView: View {
         let repos = repos
         List {
             if !model.uiWarn.isEmpty {
-                Text("Сообщения уйдут мимо окна Кондуктора: \(model.uiWarn)")
+                Text("Сообщения ждут на Маке, до Кондуктора не дойти: \(model.uiWarn)")
                     .font(.ui(13)).foregroundStyle(Theme.yellow).plainRow()
             }
             if let err = model.linkError, model.tabs.isEmpty {
@@ -46,6 +46,7 @@ struct WorkspacesView: View {
                 Text(search.isEmpty ? "Открытых вкладок нет" : "Ничего не нашлось")
                     .font(.ui(15)).foregroundStyle(Theme.dim).frame(maxWidth: .infinity).padding(.top, 60).plainRow()
             }
+            ForEach(model.strays) { UnsentRow(item: $0).plainRow() }
             ForEach(model.computers.filter { $0.connected && model.isOff($0.id) }) { c in
                 if !model.pcLabel(c.id).isEmpty {
                     Text("\(c.label): \(model.offText(c.id))").font(.ui(13)).foregroundStyle(Theme.dim).padding(.vertical, 4)

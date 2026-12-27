@@ -4,12 +4,13 @@ import AVFoundation
 
 struct Attachment: Identifiable {
     let id = UUID()
-    var image: UIImage
+    var image: UIImage?
     var name: String
     var state = "up"
-    var data: Data?
-    var pc = ""
+    var file = ""
+    var ws = "", pc = ""
     var mention: String?
+    var anywhere = false
 }
 
 struct Composer: View {
@@ -25,30 +26,31 @@ struct Composer: View {
     var header: (() -> AnyView)? = nil
     var onModel: () -> Void
     var onStop: () -> Void
-    var onSend: (_ typed: String, _ mentions: [String], _ files: [String], _ mode: String) -> Void
+    var onSend: (Parcel) -> Bool
 
-    @State private var files: [Attachment] = []
     @State private var picks: [PhotosPickerItem] = []
     @State private var showPhotos = false
     @State private var showCamera = false
     @State private var confirmStop = false
     @State private var rec = Recorder()
-    @State private var transcribing = false
     @State private var micAsked = false
 
-    @State private var after: String?
-
     @State private var pausedAt = Date.distantPast
-    @State private var intents: [URL: String] = [:]
+    @State private var tries: [URL: Int] = [:]
     @FocusState private var focused: Bool
     @State private var open = false
 
+    private var files: [Attachment] {
+        get { model.attached[draftKey] ?? [] }
+        nonmutating set { model.attached[draftKey] = newValue }
+    }
+    private var transcribing: Bool { model.hearing[draftKey] != nil }
     private var text: Binding<String> {
         Binding(get: { model.draft(draftKey) }, set: { model.setDraft(draftKey, $0) })
     }
     private var hasText: Bool { !model.draft(draftKey).trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !files.isEmpty }
 
-    private var canSend: Bool { transcribing ? after == nil : hasText && !files.contains { $0.mention == nil } }
+    private var canSend: Bool { transcribing || hasText }
 
     private var expanded: Bool {
         if rec.recording { return hasText || header != nil }
@@ -93,7 +95,7 @@ struct Composer: View {
     private var plusMenu: some View {
         Menu {
             Button("Фото из галереи", systemImage: "photo.on.rectangle") { showPhotos = true }
-            Button("Снять камерой", systemImage: "camera") { showCamera = true }
+            Button("Снять камерой", systemImage: "camera") { if model.uiTest { attach(Self.fake, name: "camera.jpg") } else { showCamera = true } }
         } label: {
             Image(systemName: "plus").font(.system(size: 20, weight: .regular)).foregroundStyle(Theme.text).frame(width: 30, height: 36)
         }
@@ -109,9 +111,10 @@ struct Composer: View {
                     HStack(spacing: 8) {
                         ForEach(files) { f in
                             ZStack(alignment: .topTrailing) {
-                                Image(uiImage: f.image).resizable().aspectRatio(contentMode: .fill).frame(width: 60, height: 60)
+                                Group { if let i = f.image { Image(uiImage: i).resizable().aspectRatio(contentMode: .fill) } else { ZStack { Theme.ink(0.1); Text(f.name).font(.ui(9)).foregroundStyle(Theme.dim).lineLimit(3).padding(4) } } }
+                                    .frame(width: 60, height: 60)
                                     .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-                                    .overlay { if f.state == "up" { ProgressView().tint(.white) } else if f.state == "err" { Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(Theme.red) } }
+                                    .overlay { if f.state == "up" { ProgressView().tint(.white) } else if f.state == "err" { Image(systemName: "icloud.slash").foregroundStyle(.white) } }
                                     .opacity(f.state == "ok" ? 1 : 0.55)
                                 Button { files.removeAll { $0.id == f.id } } label: {
                                     Image(systemName: "xmark.circle.fill").font(.system(size: 18)).symbolRenderingMode(.palette).foregroundStyle(.white, .black.opacity(0.7))
@@ -204,50 +207,44 @@ struct Composer: View {
         .confirmationDialog("Остановить агента в этой вкладке?", isPresented: $confirmStop, titleVisibility: .visible) {
             Button("Остановить", role: .destructive, action: onStop)
         }
-        .onChange(of: wsId) { _, _ in files = [] }
-        .onChange(of: pc) { _, to in for f in files { upload(f, to: to) } }
+        .onChange(of: pc) { _, to in for f in files where !f.anywhere { model.upload(draftKey, f.id, ws: wsId ?? "", pc: to) } }
+        .task(id: model.voice.kept(draftKey).map(\.id)) {
+            while !Task.isCancelled, let r = model.voice.kept(draftKey).first(where: { (tries[$0.url] ?? 0) < 3 }) {
+                do { try await Task.sleep(for: .seconds(10)) } catch { return }
+                guard model.linkError == nil, !transcribing, !rec.recording else { continue }
+                tries[r.url, default: 0] += 1
+                hear(r.url, nil)
+            }
+        }
         .onAppear { if focusOnAppear { open = true; focused = true } }
         .onDisappear { if rec.recording { rec.cancel(); model.recording = false } }
     }
 
-    private func send(_ mode: String) {
-        if transcribing { if after == nil { after = mode }; return }
-        if files.contains(where: { $0.state == "up" }) { model.alert = "Фото ещё загружается"; return }
-        if files.contains(where: { $0.state == "err" }) { model.alert = "Одно фото не загрузилось: убери его крестиком"; return }
-        let typed = model.draft(draftKey).trimmingCharacters(in: .whitespacesAndNewlines)
-        let mentions = files.compactMap(\.mention), names = files.map(\.name)
-        guard !typed.isEmpty || !mentions.isEmpty else { return }
+    private func send(_ mode: String, voice said: URL? = nil) {
+        let url = said ?? model.hearing.removeValue(forKey: draftKey)
+        var p = Parcel(typed: model.draft(draftKey).trimmingCharacters(in: .whitespacesAndNewlines), mode: mode)
+        p.up = files.map { Pic(file: $0.file, name: $0.name, ws: wsId ?? "", mention: $0.anywhere || $0.ws == (wsId ?? "") && $0.pc == pc ? $0.mention : nil) }
+        if let url {
+            model.voice.release(url)
+            guard let n = Keep.take(url) else { model.voice.keep(url); return }
+            p.voice = n
+        }
+        guard !p.typed.isEmpty || !p.up.isEmpty || p.voice != nil else { return }
+        let was = files
         model.setDraft(draftKey, ""); files = []
-        onSend(typed, mentions, names, mode)
+        if !onSend(p) { files = was; p.up = []; model.giveBack(draftKey, p) }
     }
 
     private func attach(_ img: UIImage, name: String) {
         let small = shrink(img)
-        let a = Attachment(image: small.preparingThumbnail(of: CGSize(width: 180, height: 180)) ?? small, name: name,
-                           data: small.jpegData(compressionQuality: 0.88))
+        guard let d = small.jpegData(compressionQuality: 0.88), let f = Keep.save(d) else { model.alert = "Фото не сохранилось: на телефоне нет места"; return }
+        let a = Attachment(image: small.preparingThumbnail(of: CGSize(width: 180, height: 180)) ?? small, name: name, file: f)
         files.append(a)
-        upload(a, to: pc)
+        model.upload(draftKey, a.id, ws: wsId ?? "", pc: pc)
     }
-    private func upload(_ a: Attachment, to: String) {
-        mark(a.id) { $0.state = "up"; $0.mention = nil; $0.pc = to }
 
-        let current = { files.first { $0.id == a.id }?.pc == to }
-        let api = model.api(pc: to), ws = wsId ?? "", name = a.name
-        Task {
-            guard let data = a.data else { mark(a.id) { $0.state = "err" }; return }
-            do {
-                let r = try await api.again { try await api.postBlob("/api/attach?ws=\(q(ws))&name=\(q(name))", data, type: "image/jpeg") }
-                guard current() else { return }
-                mark(a.id) { $0.state = "ok"; $0.mention = r.s("mention"); $0.name = r.s("name") ?? name }
-            } catch {
-                guard current() else { return }
-                mark(a.id) { $0.state = "err" }
-                model.alert = "Фото не загрузилось: \(error.localizedDescription)"
-            }
-        }
-    }
-    private func mark(_ id: UUID, _ f: (inout Attachment) -> Void) {
-        if let i = files.firstIndex(where: { $0.id == id }) { f(&files[i]) }
+    private static var fake: UIImage {
+        UIGraphicsImageRenderer(size: CGSize(width: 300, height: 200)).image { c in UIColor.systemTeal.setFill(); c.fill(CGRect(x: 0, y: 0, width: 300, height: 200)) }
     }
 
     private func shrink(_ img: UIImage) -> UIImage {
@@ -277,23 +274,18 @@ struct Composer: View {
     private var justPaused: Bool { Date.now.timeIntervalSince(pausedAt) < 0.8 }
 
     private func hear(_ url: URL, _ mode: String?) {
+        if let mode { send(mode, voice: url); return }
         let key = draftKey
-        after = mode; transcribing = true
+        model.hearing[key] = url
         Task {
-            do {
-                let t = try await model.voice.text(url)
-                let before = model.draft(key)
-                model.setDraft(key, before.isEmpty ? t : before.trimmingCharacters(in: .whitespaces) + " " + t)
-                model.voice.forget(url); intents[url] = nil
-                let go = mode ?? after
-                transcribing = false; after = nil
-                if let go { send(go) } else { pausedAt = .now }
-            } catch {
-                intents[url] = mode ?? after
-                transcribing = false; after = nil
-                model.voice.keep(url)
-                model.alert = "Не расшифровалось: \(error.localizedDescription). Запись сохранена, нажми «Ещё раз»"
-            }
+            let t = try? await model.voice.text(url)
+            guard model.hearing[key] == url else { return }
+            model.hearing[key] = nil
+            guard let t else { model.voice.keep(url); return }
+            let before = model.draft(key)
+            model.setDraft(key, before.isEmpty ? t : before.trimmingCharacters(in: .whitespaces) + " " + t)
+            model.voice.forget(url)
+            pausedAt = .now
         }
     }
 
@@ -303,7 +295,7 @@ struct Composer: View {
                 Image(systemName: "waveform").font(.system(size: 14)).foregroundStyle(Theme.dim)
                 Text("Запись \(r.clock)").font(.ui(14)).foregroundStyle(Theme.body).monospacedDigit()
                 Spacer(minLength: 0)
-                Button("Ещё раз") { hear(r.url, intents[r.url]) }.font(.ui(14, .semibold)).foregroundStyle(Theme.link).accessibilityIdentifier("voiceRetry")
+                Button("Ещё раз") { hear(r.url, nil) }.font(.ui(14, .semibold)).foregroundStyle(Theme.link).accessibilityIdentifier("voiceRetry")
                 Button { model.voice.forget(r.url) } label: { Image(systemName: "xmark").font(.system(size: 12, weight: .semibold)).foregroundStyle(Theme.dim).frame(width: 30, height: 30) }
                     .accessibilityLabel("Удалить запись")
             }

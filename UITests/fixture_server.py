@@ -241,7 +241,28 @@ NEW = {'at': 0, 'asked': 0}
 VOICE = {'slow': False}
 APP = {'build': 0}
 
+NET = {'mode': 'ok', 'held': [], 'got': [], 'keys': set()}
+
+def net_flush():
+    NET['got'] += [{'k': 'user', 'text': m['text'], 'ts': NOW, 'id': m['id']} for m in NET['held']]
+    NET['held'] = []
+
+def net_accept(sid, b):
+    if b.get('key') not in NET['keys']:
+        NET['keys'].add(b.get('key'))
+        NET['held'].append({'id': f"m-{len(NET['keys'])}", 'key': b.get('key'), 'text': b.get('text') or 'ответ', 'failed': False, 'wait': True, 'tries': 4})
+        if NET['mode'] == 'ok':
+            net_flush()
+
+PHOTO = '@⟦camera.jpg⟧(.context%2Fcamera.jpg)'
+
+def net_drop(b):
+    NET['keys'].add(b.get('of'))
+    NET['held'] = [m for m in NET['held'] if not (m['id'] == b.get('id') or m['key'] == b.get('of'))]
+
 def items_of(sid):
+    if sid == PICS and NET['got']:
+        return PIC_ITEMS + NET['got']
     if sid in (SHELF, BACKED):
         return SHELF_ITEMS + (BACK['said'] if sid == BACKED else [])
     return SIZE_ITEMS if sid == SIZES else THINK_ITEMS if sid == THINK else LINK_ITEMS if sid == LINKS else ASK_ITEMS if sid == ASK else TEXT_ITEMS if sid == TEXT else PIC_ITEMS if sid == PICS else GALLERY_ITEMS if sid == GALLERY else TABLE_ITEMS if sid == TABLES else CHATS.get(sid, CHATS[DONE])
@@ -355,6 +376,14 @@ class H(BaseHTTPRequestHandler):
         u = urlparse(self.path)
         q = {k: v[0] for k, v in parse_qs(u.query).items()}
         parts = [p for p in u.path.split('/') if p]
+        if len(parts) == 2 and parts[0] == 'net':
+            if parts[1] != 'got':
+                NET['mode'] = parts[1]
+                if parts[1] == 'ok':
+                    net_flush()
+            return self._json({'got': [m['text'] for m in NET['got']], 'held': [m['text'] for m in NET['held']]})
+        if NET['mode'] == 'off':
+            return self.connection.close()
         LOG.append('GET ' + self.path + ' build=' + (self.headers.get('X-App-Build') or ''))
         if parts == ['api', 'tabs']:
             return self._json({'tabs': TABS, 'ui': '', 'v': 'fixture', 'limits': LIMITS, **({'computers': computers()} if PCS['on'] else {}),
@@ -454,7 +483,7 @@ class H(BaseHTTPRequestHandler):
             return self._json({'error': 'файла нет ни в папке чата, ни в master'}, 404)
         if len(parts) == 4 and parts[1] == 'tabs' and parts[3] == 'messages':
             items = items_of(parts[2])
-            held = {} if parts[2] != OLD else {'queue': [{'id': 'q1', 'text': 'Продолжи с того же места', 'failed': False}],
+            held = {'queue': NET['held']} if parts[2] == PICS else {} if parts[2] != OLD else {'queue': [{'id': 'q1', 'text': 'Продолжи с того же места', 'failed': False}],
                                                **({'paused': True} if BACK['on'] else {'archived': 'chat', 'can_restore': True})}
             if parts[2] == SHELF:
                 held = {'archived': 'place', 'can_restore': True, **({'moved': BACKED} if BACK['place'] > 1 else {}), 'queue': [{'id': 'q2', 'text': 'Продолжи с того же места', 'failed': False}]}
@@ -474,6 +503,11 @@ class H(BaseHTTPRequestHandler):
     def do_POST(self):
         n = int(self.headers.get('Content-Length') or 0)
         body = self.rfile.read(n).decode(errors='replace')
+        if NET['mode'] == 'off':
+            return self.connection.close()
+        if self.path.startswith('/api/attach'):
+            LOG.append('POST /api/attach')
+            return self._json({'name': 'camera.jpg', 'mention': PHOTO})
         if self.path == '/api/transcribe':
             n = sum(x.startswith('POST /api/transcribe') for x in LOG)
             LOG.append('POST /api/transcribe')
@@ -483,6 +517,19 @@ class H(BaseHTTPRequestHandler):
             return self._json({'error': 'расшифровка не вышла'}, 500) if n == 0 else self._json({'text': 'Проверка голоса'})
         LOG.append('POST ' + self.path + ' ' + body[:300])
         parts = [p for p in self.path.split('/') if p]
+        if len(parts) == 4 and parts[2] == PICS and parts[3] == 'send':
+            if NET['mode'] == 'fail':
+                return self._json({'ok': False, 'error': 'Remote control: HTTP 500'}, 502)
+            net_accept(PICS, json.loads(body))
+        if parts == ['api', 'outbox']:
+            for it in json.loads(body)['items']:
+                if it['path'] == '/api/unsend':
+                    net_drop(it['body'])
+                    continue
+                text = [it['typed'], 'Проверка голоса' if it.get('voice') else ''] + [p.get('mention') or PHOTO for p in it.get('up') or []] if 'typed' in it else [it['body'].get('text') or '']
+                net_accept(PICS, {**it['body'], 'text': ' '.join(x for x in text if x)})
+        if parts == ['api', 'unsend']:
+            net_drop(json.loads(body))
         if len(parts) == 4 and parts[1] == 'tabs' and parts[3] in ('notify', 'title'):
             for t in TABS:
                 if t['id'] == parts[2]:
