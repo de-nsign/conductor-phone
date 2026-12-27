@@ -120,7 +120,9 @@ final class FixtureTests: XCTestCase {
         XCTAssertTrue(el("tab-\(title) и ответ").exists, "имя вернулось к старому")
         shot("55-renamed")
 
-        el("tab-Проверка разделов: ход идёт").press(forDuration: 2)
+        let live = el("tab-Проверка разделов: ход идёт")
+        live.press(forDuration: 2)
+        if el("chatTitle").waitForExistence(timeout: 3) { back(); sleep(2); live.press(forDuration: 3) }
         XCTAssertTrue(app.buttons["Остановить агента"].waitForExistence(timeout: 5), "работающего агента не остановить из меню")
         sleep(1)
         shot("56-menu-working")
@@ -359,7 +361,7 @@ final class FixtureTests: XCTestCase {
         XCTAssertGreaterThan(mine().count, n, "после прокрутки новые миниатюры не загрузились")
         XCTAssertEqual(content(), before, "догрузка миниатюр изменила высоту ленты")
         XCTAssertTrue(mine().allSatisfy { $0.contains("&w=160") }, "в ленту пришла не маленькая копия")
-        guard let seen = thumbs("photo").first(where: { $0.isHittable }) else { return XCTFail("миниатюр на экране нет") }
+        guard let seen = thumbs("photo").first(where: { $0.isHittable && (200..<600).contains($0.frame.midY) }) else { return XCTFail("миниатюр на экране нет") }
         seen.tap()
         XCTAssertTrue(app.buttons["Закрыть"].waitForExistence(timeout: 5), "нажатие на миниатюру не открыло картинку")
         sleep(2)
@@ -651,13 +653,14 @@ final class FixtureTests: XCTestCase {
     }
 
     func testUnread() {
-        let row = el("tab-Список задач на неделю")
+        let row = el("tab-Широкие таблицы")
         for theme in ["dark", "light"] {
             look(theme)
             XCTAssertTrue(row.waitForExistence(timeout: 20))
             XCTAssertTrue(row.label.contains("непрочитано"), "нет знака: \(row.label)")
-            XCTAssertFalse(el("tab-Статьи для блога").label.contains("непрочитано"))
+            XCTAssertFalse(el("tab-Картинки агента").label.contains("непрочитано"))
             shot("110-unread-\(theme)")
+            app.swipeUp(); sleep(1); shot("110-unread-\(theme)-2"); app.swipeDown(); app.swipeDown(); sleep(1)
         }
         row.tap()
         XCTAssertTrue(el("chatTitle").waitForExistence(timeout: 10)); sleep(3); back(); sleep(2)
@@ -974,7 +977,21 @@ final class FixtureTests: XCTestCase {
     }
 
     func testComputers() {
+        let pick = { (label: String) in self.app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@ AND identifier != %@", label, "computerPicker")).allElementsBoundByIndex.last! }
+        _ = get("/pcs/new")
+        app.terminate(); app.launch()
+        XCTAssertTrue(el("newChat").waitForExistence(timeout: 20)); sleep(6)
+        el("newChat").tap()
+        XCTAssertTrue(el("computerPicker").waitForExistence(timeout: 10), "нет выбора компьютера")
+        if app.buttons["Continue"].waitForExistence(timeout: 3) { app.buttons["Continue"].tap() }
+        el("computerPicker").tap()
+        sleep(1)
+        shot("59-computer-not-linked")
+        XCTAssertFalse(pick("Mac mini Анна").isEnabled, "неподключённый компьютер можно выбрать")
+        XCTAssertTrue(pick("MacBook Air Олег").isEnabled, "главный не выбирается")
+
         _ = get("/pcs/on")
+        app.terminate(); app.launch()
         XCTAssertTrue(el("tab-Счёт строк").waitForExistence(timeout: 20), "чата второго компьютера нет в общем списке")
         XCTAssertTrue(el("tab-Счёт строк").label.contains("Mac mini Анна"), "у чата нет подписи компьютера: \(el("tab-Счёт строк").label)")
         XCTAssertTrue(el("tab-Выделение текста").label.contains("MacBook Air Олег"), "у чата главного нет подписи")
@@ -986,10 +1003,6 @@ final class FixtureTests: XCTestCase {
         el("computerPicker").tap()
         sleep(1)
         shot("61-computer-menu")
-        let pick = { (label: String) in self.app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@ AND identifier != %@", label, "computerPicker")).allElementsBoundByIndex.last! }
-        for l in ["Mac mini Олег", "MacBook Air Анна"] {
-            XCTAssertFalse(pick(l).isEnabled, "\(l) можно выбрать, хотя он не подключён")
-        }
         pick("Mac mini Анна").tap()
         sleep(2)
         shot("62-new-chat-computer")

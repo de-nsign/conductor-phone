@@ -79,7 +79,7 @@ TABS = [
     tab(TEXT, 'Выделение текста', 'app', 'ws-text-0001'),
     tab(PICS, 'Картинки агента', 'app', 'ws-pics-0001'),
     tab(GALLERY, 'Много картинок', 'app', 'ws-many-0001', 'working'),
-    tab(TABLES, 'Широкие таблицы', 'app', 'ws-table-001'),
+    tab(TABLES, 'Широкие таблицы', 'app', 'ws-table-001', unread=True),
     tab(LONGASK, 'Выбор плана', 'app', 'ws-plan-0001', 'working', extra={'question': [
         {'id': 'q1', 'header': 'План', 'multi': False, 'other': True, 'question': 'Какой план берём?', 'options': [
             {'label': 'Сначала таблицы', 'description': 'Пояснение подлиннее, чтобы заняло больше трёх строк: сначала '
@@ -252,14 +252,14 @@ def page(items, turns, before=None):
     start = users[-turns] if len(users) >= turns else 0
     return start, hi
 
-PCS = {'on': False, 'port': 0}
+PCS = {'on': False, 'linked': False, 'port': 0}
 FAR_OLD = 'c0000000-0000-4000-8000-000000000001'
 FAR_NEW = 'c0000000-0000-4000-8000-000000000002'
 
 def computers():
     row = lambda i, label, kind, me, urls: {'id': i, 'label': label, 'kind': kind, 'self': me, 'urls': urls}
-    return [row('mini-a', 'Mac mini Анна', 'claude', False, [f"http://127.0.0.1:{PCS['port']}"]), row('mini-o', 'Mac mini Олег', 'conductor', False, []),
-            row('air-a', 'MacBook Air Анна', 'claude', False, []), row('air-o', 'MacBook Air Олег', 'conductor', True, [])]
+    return [row('mini-a', 'Mac mini Анна', 'claude', False, [f"http://127.0.0.1:{PCS['port']}"] if PCS['linked'] else []),
+            row('air-o', 'MacBook Air Олег', 'conductor', True, [])]
 
 SHELL = 'for i in $(seq 1 100); do echo $i; sleep 1; done'
 FAR_FIRST = [(0.5, {'k': 'thinking', 'text': "I'm checking that `wc -l` counts newlines, which is fine, and I'll answer in one sentence."}),
@@ -369,7 +369,8 @@ class H(BaseHTTPRequestHandler):
                                        {'agent': 'claude', 'model': 'fable-5-2', 'label': 'Fable 5.2', 'efforts': efforts, 'fast': True},
                                        {'agent': 'claude', 'model': 'sonnet-5-5-1m', 'label': 'Sonnet 5.5', 'efforts': efforts[:5], 'fast': False}]})
         if len(parts) == 2 and parts[0] == 'pcs':
-            PCS['on'], Far.off = True, parts[1] == 'off'
+            if parts[1] != 'log':
+                PCS['on'], PCS['linked'], Far.off = True, parts[1] != 'new', parts[1] == 'off'
             return self._json({'log': Far.log})
         if parts == ['api', 'repos']:
             return self._json({'repos': [{'id': 'r-site', 'name': 'site'}, {'id': 'r-app', 'name': 'app'}]})

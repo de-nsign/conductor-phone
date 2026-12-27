@@ -154,6 +154,7 @@ struct TabRow: View {
                 MatrixIcon(state: st, unread: unread).padding(.top, 3)
                 VStack(alignment: .leading, spacing: 3) {
                     Text(tab.title).font(.ui(17, unread ? .medium : .regular)).foregroundStyle(unread ? Theme.rowNew : Theme.row).lineLimit(1)
+                        .accessibilityLabel(unread ? "\(tab.title), непрочитано" : tab.title)
                     Text(meta.isEmpty ? (tab.branch ?? "") : meta).font(.ui(15)).foregroundStyle(Theme.dim).lineLimit(1)
                 }
                 Spacer(minLength: 8)

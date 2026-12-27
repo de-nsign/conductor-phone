@@ -103,8 +103,7 @@ struct MatrixIcon: View {
             }
         }
         .frame(width: size, height: size)
-        .accessibilityElement()
-        .accessibilityLabel([state.text, unread ? "непрочитано" : ""].filter { !$0.isEmpty }.joined(separator: ", "))
+        .accessibilityLabel(state.text)
     }
 
     private func draw(_ ctx: inout GraphicsContext, _ sz: CGSize, _ now: Double?) {
