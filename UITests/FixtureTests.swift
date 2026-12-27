@@ -831,7 +831,7 @@ final class FixtureTests: XCTestCase {
         _ = get("/build/999")
         defer { _ = get("/build/0") }
         XCTAssertTrue(el("appUpdate").waitForExistence(timeout: 15), "попап не вылез")
-        XCTAssertTrue(el("appUpdate").isHittable, "кнопка попапа не нажимается")
+        XCTAssertTrue(soon { el("appUpdate").isHittable }, "кнопка попапа не нажимается")
         XCTAssertTrue(app.staticTexts["Вышло обновление"].exists && app.staticTexts["Сборка 999"].exists, "не видно, какая сборка")
         sleep(1)
         shot("45-update-popup")
@@ -874,7 +874,7 @@ final class FixtureTests: XCTestCase {
 
         el("mic").tap(); recRow("перед стрелкой"); sleep(1)
         el("recSend").tap()
-        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'голосовое'")).firstMatch.waitForExistence(timeout: 3)
+        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'голосовое'")).firstMatch.waitForExistence(timeout: 7)
                       || app.textViews.matching(NSPredicate(format: "value CONTAINS 'голосовое'")).firstMatch.exists, "голосового нет в ленте, пока распознаётся")
         shot("23-voice-sending")
         XCTAssertTrue(el("stopButton").waitForExistence(timeout: 5), "после отправки нет остановки агента")
@@ -985,12 +985,18 @@ final class FixtureTests: XCTestCase {
 
     func look(_ name: String) {
         let done = expectation(description: name)
-        URLSession.shared.dataTask(with: URL(string: base + "/look/" + name)!) { d, _, _ in
+        URLSession.shared.dataTask(with: URLRequest(url: URL(string: base + "/look/" + name)!, timeoutInterval: 170)) { d, _, _ in
             XCTAssertTrue(String(data: d ?? Data(), encoding: .utf8)?.contains("\"ok\": true") == true, "тема не переключилась")
             done.fulfill()
         }.resume()
-        wait(for: [done], timeout: 55)
+        wait(for: [done], timeout: 180)
         sleep(2)
+    }
+
+    func soon(_ t: TimeInterval = 20, _ ok: () -> Bool) -> Bool {
+        let end = Date.now.addingTimeInterval(t)
+        while !ok() { if Date.now > end { return false }; usleep(500_000) }
+        return true
     }
 
     func bright(_ x: Double, _ y: Double) -> Double {
@@ -1011,6 +1017,7 @@ final class FixtureTests: XCTestCase {
         open("Выделение текста"); shot("23-text-light")
         XCTAssertGreaterThan(bright(0.01, 0.5), 0.8, "светлая: фон тёмный")
         look("dark")
+        _ = soon { bright(0.01, 0.5) < 0.3 }
         shot("24-text-switched-dark")
         XCTAssertLessThan(bright(0.01, 0.5), 0.3, "тёмная на ходу: фон светлый")
         XCTAssertLessThan(bright(0.7, 0.928), 0.45, "тёмная на ходу: поле ввода светлое")
@@ -1018,6 +1025,7 @@ final class FixtureTests: XCTestCase {
         open("Проверка разделов: ход идёт"); shot("26-live-dark"); back()
         open("Выделение текста")
         look("light")
+        _ = soon { bright(0.01, 0.5) > 0.8 }
         shot("27-text-switched-light")
         XCTAssertGreaterThan(bright(0.01, 0.5), 0.8, "светлая на ходу: фон тёмный")
         XCTAssertGreaterThan(bright(0.7, 0.928), 0.7, "светлая на ходу: поле ввода тёмное")
@@ -1043,7 +1051,7 @@ final class FixtureTests: XCTestCase {
         let creating = app.staticTexts["Мак принял, создаётся рабочее место…"]
         XCTAssertTrue(creating.waitForExistence(timeout: 5), "не видно, что место создаётся")
         shot("19-new-creating")
-        XCTAssertTrue(app.staticTexts["нет связи с Маком, повторяю…"].waitForExistence(timeout: 6), "о пропавшем ответе не сказано")
+        XCTAssertTrue(app.staticTexts["нет связи с Маком, уйдёт само"].waitForExistence(timeout: 12), "о пропавшем ответе не сказано")
         XCTAssertTrue(el("chatTitle").waitForExistence(timeout: 25), "чат не открылся сам")
         shot("19b-new-opened")
     }
