@@ -53,6 +53,7 @@ final class AppModel {
     var asks: [String: AskState] = [:]
 
     private(set) var seen: [String: String]
+    @ObservationIgnored private var folded = UserDefaults.standard.stringArray(forKey: "phone.folded") ?? []
     private(set) var marked: Set<String>
     private var edits: [String: TabEdit] = [:]
     private(set) var drafts: [String: String]
@@ -278,6 +279,17 @@ final class AppModel {
         let open = Set(tabs.map(\.id))
         seen = seen.filter { open.contains($0.key) }
         UserDefaults.standard.set(seen, forKey: "phone.seen")
+    }
+
+    private func foldKey(_ text: String) -> String {
+        String(text.utf8.reduce(UInt64(5381)) { ($0 &* 33) ^ UInt64($1) }, radix: 36)
+    }
+    func isFolded(_ text: String) -> Bool { !folded.isEmpty && folded.contains(foldKey(text)) }
+    func fold(_ text: String, _ on: Bool) {
+        let k = foldKey(text)
+        folded.removeAll { $0 == k }
+        if on { folded = Array((folded + [k]).suffix(500)) }
+        UserDefaults.standard.set(folded, forKey: "phone.folded")
     }
 
     func draft(_ key: String) -> String { drafts[key] ?? "" }

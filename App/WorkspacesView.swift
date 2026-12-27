@@ -139,13 +139,13 @@ struct TabRow: View {
     var context: String
 
     var body: some View {
-        let st = tab.state
+        let st = tab.state, unread = model.isUnread(tab)
         let meta = [st.text, tab.queued > 0 ? "\(tab.queued) queued" : "", context].filter { !$0.isEmpty }.joined(separator: " · ")
         Button { model.path.append(.chat(tab.id)) } label: {
             HStack(alignment: .top, spacing: 16) {
-                MatrixIcon(state: st).padding(.top, 3)
+                MatrixIcon(state: st, unread: unread).padding(.top, 3)
                 VStack(alignment: .leading, spacing: 3) {
-                    Text(tab.title).font(.ui(17)).foregroundStyle(Theme.text).lineLimit(1)
+                    Text(tab.title).font(.ui(17, unread ? .medium : .regular)).foregroundStyle(unread ? Theme.rowNew : Theme.row).lineLimit(1)
                     Text(meta.isEmpty ? (tab.branch ?? "") : meta).font(.ui(15)).foregroundStyle(Theme.dim).lineLimit(1)
                 }
                 Spacer(minLength: 8)
@@ -153,7 +153,6 @@ struct TabRow: View {
                     if tab.notify {
                         Image(systemName: "bell.fill").font(.system(size: 12)).foregroundStyle(Theme.orange).accessibilityLabel("уведомления включены")
                     }
-                    if model.isUnread(tab) { Circle().fill(Theme.link).frame(width: 8, height: 8).accessibilityLabel("непрочитано") }
                     TimelineView(.periodic(from: .now, by: 30)) { c in
                         Text(Fmt.ago(tab.lastAt, now: c.date)).font(.ui(15)).foregroundStyle(Theme.dim)
                     }

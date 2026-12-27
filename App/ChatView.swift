@@ -402,8 +402,16 @@ struct StepsView: View {
 }
 
 struct EntryView: View {
+    @Environment(AppModel.self) private var model
     var e: Entry
-    @State private var open = false
+    @State private var toggled: Bool?
+
+    private var open: Bool { toggled ?? (e.russian && !model.isFolded(e.text)) }
+    private func toggle() {
+        let on = !open
+        toggled = on
+        if e.russian { model.fold(e.text, !on) }
+    }
 
     var body: some View {
         switch e.kind {
@@ -445,7 +453,7 @@ struct EntryView: View {
                                            @ViewBuilder trailing: () -> T = { EmptyView() }, @ViewBuilder detail: () -> D) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 8) {
-            Button { open.toggle() } label: {
+            Button { toggle() } label: {
                 HStack(spacing: 8) {
                     Group {
                         if icon.isEmpty { Image("Brain").renderingMode(.template).resizable().frame(width: 15, height: 15) }
@@ -460,7 +468,7 @@ struct EntryView: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain).accessibilityIdentifier(id)
-            if !e.images.isEmpty { StepThumbs(images: e.images, alt: e.name == "Read" ? e.label : "") { open.toggle() } }
+            if !e.images.isEmpty { StepThumbs(images: e.images, alt: e.name == "Read" ? e.label : "") { toggle() } }
             }
             if open {
                 detail().padding(12).frame(maxWidth: .infinity, alignment: .leading)

@@ -19,6 +19,7 @@ final class Entry: Identifiable {
     var done = false
     var files: [String] = []
     var paths: [String] = []
+    var russian = false
     var pending = false
     var cancelled = false
     var note = ""
@@ -194,7 +195,11 @@ final class ChatModel {
         do {
             let r = try await app.api.act("/api/tabs/\(sid)/unarchive", ["new": newBranch], timeout: 200)
             if let ask = r.s("ask") { askBranch = ask; return }
-            await app.loadTabs(); await poll()
+            await app.loadTabs()
+            guard let id = r.s("id"), id != sid else { await poll(); return }
+
+            if let words = r.s("draft"), app.draft(id).isEmpty { app.setDraft(id, words) }
+            if let i = app.path.lastIndex(of: .chat(sid)) { app.path[i] = .chat(id) }
         } catch { app.alert = "Не вернулось: \(error.localizedDescription)" }
     }
 
@@ -245,7 +250,9 @@ final class ChatModel {
                 out.append(e)
             case "text": out.append(Entry(id: id(), kind: .text, text: text, ts: ts))
             case "thinking":
-                out.append(Entry(id: id(), kind: .thinking, text: text.trimmingCharacters(in: .whitespacesAndNewlines), ts: ts))
+                let e = Entry(id: id(), kind: .thinking, text: text.trimmingCharacters(in: .whitespacesAndNewlines), ts: ts)
+                e.russian = it.b("ru")
+                out.append(e)
             case "tool":
                 let e = Entry(id: id(), kind: .tool, text: "", ts: ts)
                 e.name = it.s("name") ?? ""; e.label = it.s("label") ?? ""; e.detail = it.s("detail") ?? ""

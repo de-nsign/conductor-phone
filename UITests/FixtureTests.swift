@@ -364,6 +364,85 @@ final class FixtureTests: XCTestCase {
         app.buttons["Закрыть"].tap()
         XCTAssertTrue(el("chatTitle").waitForExistence(timeout: 5))
     }
+
+    func frameBox() -> CGRect {
+        let img = XCUIScreen.main.screenshot().image.cgImage!
+        let w = img.width / 3, h = img.height / 3
+        var px = [UInt8](repeating: 0, count: w * h * 4)
+        let c = CGContext(data: &px, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4, space: CGColorSpaceCreateDeviceRGB(),
+                          bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+        c.interpolationQuality = .none
+        c.draw(img, in: CGRect(x: 0, y: 0, width: w, height: h))
+        var x0 = w, x1 = -1, y0 = h, y1 = -1
+        for y in 0..<h { for x in 0..<w {
+            let i = (y * w + x) * 4
+            if px[i] > 200, px[i + 1] < 70, px[i + 2] > 200 { x0 = min(x0, x); x1 = max(x1, x); y0 = min(y0, y); y1 = max(y1, y) }
+        } }
+        return x1 < 0 ? .zero : CGRect(x: x0, y: y0, width: x1 - x0 + 1, height: y1 - y0 + 1)
+    }
+
+    func testWholePicture() {
+        let sizes: [(String, CGFloat, CGFloat)] = [("tall", 590, 1280), ("long", 600, 4000), ("wide", 2400, 500), ("small", 40, 40), ("huge", 5000, 7000)]
+        app.swipeUp(); sleep(1)
+        open("Размеры картинок")
+        let screen = app.windows.firstMatch.frame
+        var opened = 0, bad: [String] = []
+        func want(_ w: CGFloat, _ h: CGFloat) -> CGRect {
+            let k = min((screen.width - 24) / w, (screen.height - 24) / h)
+            return CGRect(x: (screen.width - w * k) / 2, y: (screen.height - h * k) / 2, width: w * k, height: h * k)
+        }
+        func check(_ name: String, _ w: CGFloat, _ h: CGFloat, _ how: String) {
+            let r = want(w, h)
+            var b = CGRect.zero
+            for _ in 0..<12 {
+                usleep(500_000); b = frameBox()
+                if b != .zero { usleep(700_000); b = frameBox(); break }
+            }
+            opened += 1
+            if abs(b.minX - r.minX) > 4 || abs(b.maxX - r.maxX) > 4 || abs(b.minY - r.minY) > 4 || abs(b.maxY - r.maxY) > 4 {
+                bad.append("\(name) \(how): \(b.integral), нужно \(r.integral)")
+                shot("bad-\(name)-\(bad.count)")
+            }
+        }
+        func close() {
+            app.buttons["Закрыть"].firstMatch.tap()
+            XCTAssertTrue(app.buttons["Закрыть"].waitForNonExistence(timeout: 5), "просмотр не закрылся")
+        }
+        func reveal(_ e: XCUIElement) { for _ in 0..<4 where !e.isHittable { app.swipeDown(velocity: .slow); sleep(1) } }
+        for (name, w, h) in sizes {
+            let link = app.textViews.links["Файл \(name)"].firstMatch
+            for n in 1...3 {
+                link.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+                XCTAssertTrue(app.buttons["Поделиться"].waitForExistence(timeout: 20), "\(name): файл не открылся")
+                check(name, w, h, "ссылка \(n)"); close()
+            }
+        }
+        for (name, w, h) in sizes {
+            let thumb = app.buttons.matching(NSPredicate(format: "label == %@", "Миниатюра \(name).png")).firstMatch
+            reveal(thumb)
+            for n in 1...6 {
+                thumb.tap()
+                XCTAssertTrue(app.buttons["Закрыть"].waitForExistence(timeout: 10), "\(name): просмотр не открылся")
+                check(name, w, h, "миниатюра \(n)")
+                if n == 1 { shot("120-whole-\(name)") }
+                if n == 5 {
+                    let mid = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+                    mid.doubleTap(); sleep(1)
+                    let big = frameBox(), r = want(w, h)
+                    shot("121-double-\(name)")
+                    if big.width >= r.width - 2, big.height >= r.height - 2, big != .zero, abs(big.minY - r.minY) < 2 { bad.append("\(name): двойное касание не приблизило \(big)") }
+                    mid.doubleTap(); sleep(1); check(name, w, h, "после двойного касания")
+                    el("fullImage").pinch(withScale: 2.5, velocity: 2); sleep(1)
+                    shot("122-pinch-\(name)")
+                    if frameBox() == b(r) { bad.append("\(name): щипок не приблизил") }
+                }
+                close()
+            }
+        }
+        func b(_ r: CGRect) -> CGRect { r.integral }
+        print("просмотр: открытий \(opened), неверных \(bad.count)")
+        XCTAssertTrue(bad.isEmpty, "неверно \(bad.count) из \(opened): " + bad.joined(separator: "; "))
+    }
     func shots3() -> [String] {
         let log = (try? JSONSerialization.jsonObject(with: Data(get("/api/log").utf8))) as? [String: Any]
         return ((log?["log"] as? [String]) ?? []).filter { $0.contains("/api/shot") && $0.contains("pos=3") }
@@ -373,14 +452,26 @@ final class FixtureTests: XCTestCase {
         look("dark")
         el("history").tap()
         let shelf = app.buttons.containing(NSPredicate(format: "label CONTAINS 'Место на полке'")).firstMatch
-        XCTAssertTrue(shelf.waitForExistence(timeout: 10), "в «Истории» нет закрытого чата")
-        shelf.tap()
-        XCTAssertTrue(el("archivedText").waitForExistence(timeout: 10), "нет строки про архив")
-        XCTAssertTrue(el("archivedText").label.contains("Рабочее место в архиве"))
-        XCTAssertFalse(el("unarchive").exists, "кнопка, которая не сработает")
+        func onShelf() {
+            XCTAssertTrue(shelf.waitForExistence(timeout: 10), "в «Истории» нет закрытого чата")
+            shelf.tap()
+            XCTAssertTrue(el("unarchive").waitForExistence(timeout: 10), "нет кнопки «Вернуть» у места из архива")
+            XCTAssertEqual(el("archivedText").label, "Рабочее место в архиве")
+        }
+        onShelf()
         XCTAssertTrue(app.staticTexts["ждёт: рабочее место в архиве"].exists, "сообщение не говорит про архив")
         XCTAssertFalse(app.staticTexts["в очереди Кондуктора"].exists)
-        sleep(2); shot("88-place-dark"); look("light"); shot("89-place-light"); look("dark"); back()
+        sleep(2); shot("88-place-dark"); look("light"); shot("89-place-light"); look("dark")
+        el("unarchive").tap()
+        sleep(1); shot("89a-place-returning")
+        XCTAssertTrue(el("composerField").waitForExistence(timeout: 15), "продолжение чата не открылось")
+        XCTAssertTrue((el("composerField").value as? String ?? "").contains("Продолжи с того же места"), "неотправленное не попало в черновик")
+        XCTAssertTrue(el("chatTitle").label.contains("Место на полке"), "у продолжения другое имя")
+        sleep(2); shot("89b-place-back-dark"); look("light"); shot("89c-place-back-light"); look("dark")
+        back()
+        onShelf(); el("unarchive").tap()
+        XCTAssertTrue(el("composerField").waitForExistence(timeout: 15), "второе нажатие не открыло продолжение")
+        back()
         let old = app.buttons.containing(NSPredicate(format: "label CONTAINS 'Старая задача'")).firstMatch
         XCTAssertTrue(old.waitForExistence(timeout: 10))
         old.tap()
@@ -469,12 +560,12 @@ final class FixtureTests: XCTestCase {
 
     func testThinking() {
         open("Выгрузка отчёта")
-        let row = el("thinking"), words = NSPredicate(format: "value CONTAINS 'в каком виде нужен'")
+        let row = el("thinking"), words = NSPredicate(format: "value CONTAINS 'which format the report'")
         XCTAssertTrue(row.waitForExistence(timeout: 10), "нет строки Thinking")
         XCTAssertFalse(app.textViews.containing(words).firstMatch.exists || app.textViews.matching(words).firstMatch.exists, "текст размышления показан сразу")
         XCTAssertEqual(row.frame.minX, el("step").frame.minX, accuracy: 1, "отступ не как у соседнего шага")
         XCTAssertEqual(row.frame.height, el("step").frame.height, accuracy: 3, "высота не как у соседнего шага")
-        XCTAssertTrue(row.label.contains("Нужно понять, в каком виде"), "в свёрнутой строке нет начала мысли: \(row.label)")
+        XCTAssertTrue(row.label.contains("I need to find out which format"), "в свёрнутой строке нет начала мысли: \(row.label)")
         shot("47-thinking-closed")
         row.tap()
         XCTAssertTrue(app.textViews.matching(words).firstMatch.waitForExistence(timeout: 5), "по нажатию текст не открылся")
@@ -485,6 +576,71 @@ final class FixtureTests: XCTestCase {
         back()
         open("Проверка разделов: ход идёт")
         shot("49-thinking-live")
+    }
+
+    func testRussianThinking() {
+        func seen(_ part: String) -> Bool { app.textViews.matching(NSPredicate(format: "value CONTAINS %@", part)).firstMatch.exists }
+        func row(_ part: String) -> XCUIElement { app.buttons.matching(identifier: "thinking").matching(NSPredicate(format: "label CONTAINS %@", part)).firstMatch }
+        func y() -> String { feed().split(separator: " ").first { $0.hasPrefix("y=") }.map(String.init) ?? "" }
+        look("light")
+        app.swipeUp(); sleep(1)
+        open("Мысли агента")
+        shot("100-think-live-light")
+        XCTAssertTrue(seen("Сначала смотрю, как это устроено"), "русская мысль свёрнута")
+        XCTAssertTrue(seen("Проверяю `server.py` и git status"), "русская мысль с командами свёрнута")
+        XCTAssertFalse(seen("First I check how it works"), "английская мысль раскрыта")
+        row("Сначала смотрю").tap(); sleep(1)
+        XCTAssertFalse(seen("Сначала смотрю, как это устроено"), "не свернулась")
+        row("First I check").tap(); sleep(1)
+        XCTAssertTrue(seen("First I check how it works"), "английская не раскрылась")
+        row("First I check").tap(); sleep(1)
+        XCTAssertTrue(feed().contains("atBottom=true"))
+        _ = get("/think/ru"); sleep(5)
+        XCTAssertTrue(seen("Новая мысль по-русски"), "новая мысль свёрнута")
+        XCTAssertTrue(feed().contains("atBottom=true"), "внизу: лента отстала от нового: \(feed())")
+        XCTAssertFalse(seen("Сначала смотрю, как это устроено"), "свёрнутая раскрылась от нового")
+        shot("101-think-more-light")
+        app.swipeDown(); sleep(2)
+        let was = y()
+        XCTAssertTrue(feed().contains("atBottom=false"), "лента не ушла вверх: \(feed())")
+        _ = get("/think/ru"); sleep(5)
+        XCTAssertEqual(y(), was, "лента дёрнулась от новой мысли")
+        back(); look("dark"); app.swipeUp(); sleep(1)
+        open("Мысли агента")
+        shot("102-think-live-dark")
+        XCTAssertFalse(seen("Сначала смотрю, как это устроено"), "свёрнутая раскрылась при новом открытии")
+        _ = get("/think/end"); sleep(5)
+        shot("103-think-done-dark")
+        if !el("steps").exists { app.swipeDown(); sleep(1) }
+        app.buttons.matching(identifier: "steps").allElementsBoundByIndex.last?.tap(); sleep(2)
+        app.swipeUp(); sleep(1)
+        shot("104-think-steps-dark")
+        XCTAssertTrue(seen("Новая мысль по-русски"), "после конца хода русская мысль свёрнута")
+        XCTAssertFalse(seen("Сначала смотрю, как это устроено"), "свёрнутая раскрылась после конца хода")
+        XCTAssertFalse(seen("First I check how it works"), "английская раскрылась после конца хода")
+        app.terminate(); app.launch(); app.swipeUp(); sleep(1)
+        open("Мысли агента")
+        for _ in 0..<4 where !seen("Готовая мысль по-русски") { app.swipeDown(); sleep(1) }
+        XCTAssertTrue(seen("Готовая мысль по-русски"), "в законченном ходе мысль свёрнута")
+        shot("105-think-old-dark"); look("light"); shot("106-think-old-light")
+    }
+
+    func testUnread() {
+        let row = el("tab-Список задач на неделю")
+        for theme in ["dark", "light"] {
+            look(theme)
+            XCTAssertTrue(row.waitForExistence(timeout: 20))
+            XCTAssertTrue(row.label.contains("непрочитано"), "нет знака: \(row.label)")
+            XCTAssertFalse(el("tab-Статьи для блога").label.contains("непрочитано"))
+            shot("110-unread-\(theme)")
+        }
+        row.tap()
+        XCTAssertTrue(el("chatTitle").waitForExistence(timeout: 10)); sleep(3); back(); sleep(2)
+        XCTAssertFalse(row.label.contains("непрочитано"), "после открытия знак не погас: \(row.label)")
+        shot("111-read-light"); look("dark"); shot("112-read-dark")
+        app.terminate(); app.launch()
+        XCTAssertTrue(row.waitForExistence(timeout: 20)); sleep(3)
+        XCTAssertFalse(row.label.contains("непрочитано"), "после перезапуска снова непрочитано")
     }
 
     func testTables() {

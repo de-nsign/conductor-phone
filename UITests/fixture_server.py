@@ -18,12 +18,16 @@ LONGASK = 'b0000000-0000-4000-8000-000000000009'
 PICS = 'b0000000-0000-4000-8000-000000000007'
 GALLERY = 'b0000000-0000-4000-8000-000000000010'
 LINKS = 'b0000000-0000-4000-8000-000000000011'
+SIZES = 'b0000000-0000-4000-8000-000000000014'
+THINK = 'b0000000-0000-4000-8000-000000000015'
+FAIL = 'b0000000-0000-4000-8000-000000000016'
+BACKED = 'b0000000-0000-4000-8000-000000000017'
 OLD = 'b0000000-0000-4000-8000-000000000012'
 NOW = time.strftime('%Y-%m-%dT%H:%M:%S.000Z', time.gmtime())
 
 def tab(sid, title, repo, ws, status='idle', **kw):
     return {'id': sid, 'title': title, 'status': status, 'model': 'opus-5-5-1m', 'effort': kw.get('effort', 'high'),
-            'unread': 0, 'last_at': NOW, 'end_at': NOW, 'workspace_id': ws, 'branch': 'feature/' + ws[:6], 'repo': repo,
+            'unread': int(kw.get('unread', False)), 'last_at': NOW, 'end_at': NOW, 'workspace_id': ws, 'branch': 'feature/' + ws[:6], 'repo': repo,
             'agent': 'claude', 'phone': {'running': False, 'queued': 0}, 'fast': False, **kw.get('extra', {})}
 
 QUESTION = [{'id': 'q1', 'header': 'Формат', 'multi': False, 'other': True,
@@ -38,7 +42,7 @@ def turn(n, steps, end=True):
     out = [{'k': 'user', 'text': f'Задача {n}: проверь раздел {n} и поправь, что найдёшь', 'ts': NOW, 'id': f'u{n}'}]
     for i in range(steps):
         t = f't{n}-{i}'
-        out.append({'k': 'thinking', 'text': f'Смотрю часть {i + 1}: сначала понять, как устроено сейчас, потом менять.', 'ts': NOW})
+        out.append({'k': 'thinking', 'text': f'Reading part {i + 1}: first how it works now, then the change.', 'ts': NOW})
         out.append({'k': 'tool', 'id': t, 'name': ('Bash', 'Read', 'Edit')[i % 3], 'label': f'Проверка части {i + 1}',
                     'detail': f'cat docs/part-{i + 1}.md', 'ts': NOW})
         out.append({'k': 'result', 'id': t, 'text': f'часть {i + 1}\nстрок: {40 + i}\nошибок нет', 'err': i == 4, 'ts': NOW})
@@ -66,7 +70,8 @@ TABS = [
     tab(LIVE, 'Проверка разделов: ход идёт', 'app', 'ws-live-0001', 'working', effort='xhigh'),
     tab(DONE, 'Проверка разделов: всё готово', 'app', 'ws-done-0001', effort='medium'),
     tab(ASK, 'Выгрузка отчёта', 'site', 'ws-ask-00001', 'working', extra={'question': QUESTION}),
-    tab('b0000000-0000-4000-8000-000000000003', 'Список задач на неделю', 'site', 'ws-orch-0001'),
+    tab('b0000000-0000-4000-8000-000000000003', 'Список задач на неделю', 'site', 'ws-orch-0001', unread=True),
+    tab(FAIL, 'Перенос архива', 'site', 'ws-fail-0001', 'error'),
     tab('b0000000-0000-4000-8000-000000000004', 'Статьи для блога', 'site', 'ws-blog-0001', 'waiting', effort='low', extra={'tasks': [
         {'type': 'local_bash', 'text': 'Сборка сайта и проверка ссылок', 'since': NOW},
         {'type': 'subagent', 'text': 'Вычитка статей', 'since': NOW}]}),
@@ -82,12 +87,13 @@ TABS = [
              'крупном шрифте и в тёмной теме, и только после неё выкладка. Конец пояснения.'},
             {'label': 'Сначала списки', 'description': 'Короткое пояснение.'}]}]}),
 ]
+TABS += [tab(SIZES, 'Размеры картинок', 'app', 'ws-size-0001'), tab(THINK, 'Мысли агента', 'app', 'ws-think-001', 'working')]
 TABS.append(tab(LINKS, 'Файлы по ссылкам', 'site', 'ws-files-001'))
 TABS[0]['phone']['running'] = True
 LIMITS = {'name': 'phone', 'group': '', 'five': {'used': 34, 'reset': time.time() + 7200},
           'week': {'used': 61, 'reset': time.time() + 86400 * 3}, 'accounts': []}
 ASK_ITEMS = [{'k': 'user', 'text': 'Сделай выгрузку отчёта за месяц', 'ts': NOW, 'id': 'u1'},
-             {'k': 'thinking', 'text': 'Нужно понять, в каком виде нужен отчёт.', 'ts': NOW},
+             {'k': 'thinking', 'text': 'I need to find out which format the report should have.', 'ts': NOW},
              {'k': 'tool', 'id': 't1', 'name': 'AskUserQuestion', 'label': 'Формат', 'detail': '', 'ts': NOW}]
 TEXT_ITEMS = [{'k': 'user', 'text': 'Покажи сообщение целиком', 'ts': NOW, 'id': 'u1'},
               {'k': 'text', 'ts': NOW, 'text': '''Вот сообщение. Старт отдельно и **не зависит** от результата:
@@ -166,6 +172,36 @@ def picture(w, h):
     return (b'\x89PNG\r\n\x1a\n' + part(b'IHDR', struct.pack('>IIBBBBB', w, h, 8, 2, 0, 0, 0))
             + part(b'IDAT', zlib.compress(b''.join(row(y) for y in range(h)))) + part(b'IEND', b''))
 
+PHOTOS = {'tall': (590, 1280), 'long': (600, 4000), 'wide': (2400, 500), 'small': (40, 40), 'huge': (5000, 7000)}
+FRAMED = {}
+
+def framed(name, w=None):
+    if (name, w) not in FRAMED:
+        W, H = PHOTOS[name]
+        W, H = (w, max(1, H * w // W)) if w and w < W else (W, H)
+        b = max(2, min(W, H) // 16)
+        edge = b'\0' + b'\xff\0\xff' * W
+        mid = b'\0' + b'\xff\0\xff' * b + b'\xf5\xe9\xc8' * (W - 2 * b) + b'\xff\0\xff' * b
+        part = lambda k, d: struct.pack('>I', len(d)) + k + d + struct.pack('>I', zlib.crc32(k + d))
+        z = zlib.compressobj(1)
+        data = b''.join(z.compress(edge if y < b or y >= H - b else mid) for y in range(H)) + z.flush()
+        FRAMED[name, w] = (b'\x89PNG\r\n\x1a\n' + part(b'IHDR', struct.pack('>IIBBBBB', W, H, 8, 2, 0, 0, 0))
+                           + part(b'IDAT', data) + part(b'IEND', b''))
+    return FRAMED[name, w]
+
+SIZE_ITEMS = [{'k': 'user', 'text': 'Покажи все размеры', 'ts': NOW, 'id': 'u1'}]
+for n in PHOTOS:
+    SIZE_ITEMS += [{'k': 'tool', 'id': 's' + n, 'name': 'Read', 'label': f'{n}.png', 'detail': f'/work/{n}.png', 'ts': NOW},
+                   {'k': 'result', 'id': 's' + n, 'text': '', 'err': False, 'ts': NOW, 'images': [f'/api/shot?sid={SIZES}&pos={n}&n=0']},
+                   {'k': 'end', 'ts': NOW}]
+SIZE_ITEMS += [{'k': 'text', 'ts': NOW, 'text': '\n\n'.join(f'[Файл {n}](/work/files/{n}.png)' for n in PHOTOS)}, {'k': 'end', 'ts': NOW}]
+RU, EN = 'Сначала смотрю, как это устроено сейчас, потом меняю.', 'First I check how it works now, then I change it.'
+MIX = 'Проверяю `server.py` и git status: файл conductor_db.py ещё не в master, поэтому сборку не запускаю.'
+think = lambda text, ru=False: {'k': 'thinking', 'text': text, 'ts': NOW, **({'ru': True} if ru else {})}
+THINK_ITEMS = [{'k': 'user', 'text': 'Первая задача', 'ts': NOW, 'id': 'u1'}, think('Готовая мысль по-русски: проверка закончена.', True),
+               {'k': 'text', 'text': 'Первая задача готова.', 'ts': NOW}, {'k': 'end', 'ts': NOW},
+               {'k': 'user', 'text': 'Вторая задача', 'ts': NOW, 'id': 'u2'}, *turn(3, 5, end=False)[1:],
+               think(RU, True), think(EN), think(MIX, True)]
 LINK_ITEMS = [{'k': 'user', 'text': 'Собери документы', 'ts': NOW, 'id': 'u1'},
               {'k': 'text', 'ts': NOW, 'text': 'Документы собраны.\n\n' + '\n\n'.join(f'[{t}](/work/files/{f})' for t, f in (
                   ('Договор PDF', 'contract.pdf'), ('Договор Word', 'contract.docx'), ('Снимок', 'photo.png'),
@@ -193,9 +229,10 @@ def docx():
 RAW = {'contract.pdf': pdf(), 'contract.docx': docx(), 'later.pdf': pdf(), 'dump.bin': b'\0\1\2' * 500}
 LATER = {'n': 0}
 SHELF = 'b0000000-0000-4000-8000-000000000013'
+BACK_TAB = tab(BACKED, 'Место на полке', 'app', 'ws-back-0001')
 SHELF_TAB = tab(SHELF, 'Место на полке', 'app', 'ws-shelf-001')
 OLD_TAB = tab(OLD, 'Старая задача', 'app', 'ws-old-0001')
-BACK = {'on': False}
+BACK = {'on': False, 'place': 0}
 FILES = {'phone/README.md': '# Кондуктор с телефона\n\nВкладки Кондуктора на iPhone: список, переписка, отправка текстом, '
          'голосом и с фото.\n\n- **Ссылки** нажимаются все.\n- Файл открывается экраном чтения.\n\n```\nbash phone/ios/build.sh\n```\n'}
 LOG = []
@@ -204,7 +241,9 @@ VOICE = {'slow': False}
 APP = {'build': 0}
 
 def items_of(sid):
-    return LINK_ITEMS if sid == LINKS else ASK_ITEMS if sid == ASK else TEXT_ITEMS if sid == TEXT else PIC_ITEMS if sid == PICS else GALLERY_ITEMS if sid == GALLERY else TABLE_ITEMS if sid == TABLES else CHATS.get(sid, CHATS[DONE])
+    if sid in (SHELF, BACKED):
+        return turn(1, 2)
+    return SIZE_ITEMS if sid == SIZES else THINK_ITEMS if sid == THINK else LINK_ITEMS if sid == LINKS else ASK_ITEMS if sid == ASK else TEXT_ITEMS if sid == TEXT else PIC_ITEMS if sid == PICS else GALLERY_ITEMS if sid == GALLERY else TABLE_ITEMS if sid == TABLES else CHATS.get(sid, CHATS[DONE])
 
 def page(items, turns, before=None):
     hi = (before - 1) if before else len(items)
@@ -274,12 +313,18 @@ class H(BaseHTTPRequestHandler):
                 print('push', r.returncode, r.stdout[-200:], r.stderr[-300:], flush=True)
             threading.Thread(target=send, daemon=True).start()
             return self._json({'ok': True})
+        if len(parts) == 2 and parts[0] == 'think':
+            more = [think(f'Новая мысль по-русски номер {len(THINK_ITEMS) + i}: проверяю ещё одну часть и записываю, что нашёл.', True) for i in range(3)]
+            THINK_ITEMS.extend(more if parts[1] == 'ru' else [{'k': 'text', 'text': 'Вторая задача готова.', 'ts': NOW}, {'k': 'end', 'ts': NOW}])
+            if parts[1] == 'end':
+                next(t for t in TABS if t['id'] == THINK)['status'] = 'idle'
+            return self._json({'ok': True})
         if len(parts) == 2 and parts[0] == 'build':
             APP['build'] = int(parts[1])
             return self._json({'ok': True})
-        if parts == ['api', 'shot'] and q.get('pos') == '3':
+        if parts == ['api', 'shot'] and (q.get('pos') == '3' or q.get('pos') in PHOTOS):
             w = int(q.get('w') or 1600)
-            body = picture(w, w * 5 // 8)
+            body = framed(q['pos'], int(q.get('w') or 0) or None) if q['pos'] in PHOTOS else picture(w, w * 5 // 8)
             self.send_response(200)
             self.send_header('Content-Type', 'image/png')
             self.send_header('Content-Length', str(len(body)))
@@ -290,7 +335,7 @@ class H(BaseHTTPRequestHandler):
             return self._json({'log': LOG[-3000:]})
         if parts == ['api', 'raw']:
             name = q.get('path', '').split('/')[-1]
-            body = picture(1200, 750) if name == 'photo.png' else RAW[name]
+            body = picture(1200, 750) if name == 'photo.png' else framed(name[:-4]) if name[:-4] in PHOTOS else RAW[name]
             self.send_response(200)
             self.send_header('Content-Type', 'application/octet-stream')
             self.send_header('Content-Length', str(len(body)))
@@ -305,7 +350,7 @@ class H(BaseHTTPRequestHandler):
             name = path.split('/')[-1]
             if name == 'later.pdf':
                 LATER['n'] += 1
-            if name == 'photo.png':
+            if name == 'photo.png' or name[:-4] in PHOTOS:
                 return self._json({'image': path})
             if name in RAW and not (name == 'later.pdf' and LATER['n'] % 2):
                 return self._json({'raw': True, 'path': path, 'name': name, 'dir': 'files'})
@@ -320,7 +365,7 @@ class H(BaseHTTPRequestHandler):
             held = {} if parts[2] != OLD else {'queue': [{'id': 'q1', 'text': 'Продолжи с того же места', 'failed': False}],
                                                **({'paused': True} if BACK['on'] else {'archived': 'chat', 'can_restore': True})}
             if parts[2] == SHELF:
-                held = {'archived': 'place', 'can_restore': False, 'queue': [{'id': 'q2', 'text': 'Продолжи с того же места', 'failed': False}]}
+                held = {'archived': 'place', 'can_restore': True, 'queue': [{'id': 'q2', 'text': 'Продолжи с того же места', 'failed': False}]}
             turns = int(q.get('turns') or 0) or len(items)
             if 'db' in q:
                 db = int(q['db'])
@@ -351,6 +396,12 @@ class H(BaseHTTPRequestHandler):
                 if t['id'] == parts[2]:
                     v = json.loads(body)
                     t.update({'notify': v['on']} if parts[3] == 'notify' else {'title': v['title']})
+        if len(parts) == 4 and parts[3] == 'unarchive' and parts[2] == SHELF:
+            time.sleep(2)
+            BACK['place'] += 1
+            if BACK['place'] == 1:
+                TABS.append(BACK_TAB)
+            return self._json({'ok': True, 'id': BACKED, 'draft': 'Продолжи с того же места'})
         if len(parts) == 4 and parts[3] == 'unarchive':
             time.sleep(2)
             if not json.loads(body).get('new'):

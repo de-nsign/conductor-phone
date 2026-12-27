@@ -46,7 +46,8 @@ jobs:
       max-parallel: 2
       matrix:
         include:
-          - { part: restore, tests: testRestore }
+          - { part: sizes, tests: testWholePicture }
+          - { part: think, tests: testRussianThinking }
     steps:
       - uses: actions/checkout@v4
         with: { persist-credentials: false }
