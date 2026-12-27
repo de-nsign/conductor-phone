@@ -274,7 +274,7 @@ struct ZoomView: UIViewRepresentable {
         return sv
     }
     func updateUIView(_ sv: UIScrollView, context: Context) {
-        DispatchQueue.main.async { context.coordinator.layout(sv) }
+        context.coordinator.layout(sv)
     }
 
     final class Coord: NSObject, UIScrollViewDelegate {

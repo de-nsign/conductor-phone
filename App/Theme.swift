@@ -22,6 +22,7 @@ enum Theme {
 
     static let row = duo(0x14100F, 0xFFFFFF, alpha: 0.6, darkAlpha: 0.6)
     static let rowNew = duo(0x14100F, 0xFFFFFF, alpha: 0.8, darkAlpha: 0.9)
+    static let gridNew = duo(0x2C2826, 0xEAE8E6)
     static let idle = duo(0x14100F, 0xFFFFFF, alpha: 0.192, darkAlpha: 0.192)
 
     static let solid = duo(0x2C2826, 0xFFFFFF), onSolid = duo(0xFFFFFF, 0x000000)
@@ -109,7 +110,7 @@ struct MatrixIcon: View {
     private func draw(_ ctx: inout GraphicsContext, _ sz: CGSize, _ now: Double?) {
         let u = sz.width / 16
         let base = state == .working ? Theme.text.opacity(0.16) : state == .waiting ? Theme.dim.opacity(0.3)
-            : state == .error ? Theme.red.opacity(0.32) : unread ? Theme.body : Theme.idle
+            : state == .error ? Theme.red.opacity(0.32) : unread ? Theme.gridNew : Theme.idle
         let hot: Set<Int> = [0, 3, 5, 6, 9, 10, 12, 15]
         for i in 0..<16 {
             let r = CGRect(x: (2.5 + Double(i % 4) * 3) * u, y: (2.5 + Double(i / 4) * 3) * u, width: 1.5 * u, height: 1.5 * u)
