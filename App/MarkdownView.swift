@@ -164,7 +164,7 @@ struct CopyButton: View {
 enum ImageStore {
     static let cache = NSCache<NSString, UIImage>()
     static func load(_ api: API, src: String, width: Int?) async -> UIImage? {
-        let key = "\(src)|\(width ?? 0)" as NSString
+        let key = "\(api.base?.absoluteString ?? "")|\(src)|\(width ?? 0)" as NSString
         if let hit = cache.object(forKey: key) { return hit }
         let data: Data?
         if src.hasPrefix("http://") || src.hasPrefix("https://") {
@@ -182,6 +182,7 @@ enum ImageStore {
 
 struct FeedImage: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.chatComputer) private var pc
     var src: String
     var alt: String
     var width = 1200
@@ -192,7 +193,7 @@ struct FeedImage: View {
         Group {
             if let image {
                 let tall = image.size.height > image.size.width * 2
-                Button { model.image = ImageRef(src: src, alt: alt) } label: {
+                Button { model.image = ImageRef(src: src, alt: alt, pc: pc) } label: {
                     if tall {
                         Color.clear.frame(height: 320).overlay(alignment: .top) {
                             Image(uiImage: image).resizable().aspectRatio(contentMode: .fill)
@@ -212,7 +213,7 @@ struct FeedImage: View {
             }
         }
         .task(id: src) {
-            image = await ImageStore.load(model.api, src: src, width: width)
+            image = await ImageStore.load(model.api(pc: pc), src: src, width: width)
             failed = image == nil
         }
     }
@@ -246,7 +247,7 @@ struct ImageViewer: View {
         .environment(\.colorScheme, .dark)
         .task {
             if let local = ref.local { image = UIImage(contentsOfFile: local.path) }
-            else { image = await ImageStore.load(model.api, src: ref.src, width: nil) }
+            else { image = await ImageStore.load(model.api(pc: ref.pc), src: ref.src, width: nil) }
             if image == nil { note = "Картинка не открылась" }
         }
     }

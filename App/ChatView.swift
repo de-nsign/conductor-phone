@@ -20,12 +20,15 @@ struct ChatView: View {
             .safeAreaInset(edge: .bottom, spacing: 0) {
                 VStack(spacing: 8) {
                     if let live {
-                        if !model.uiWarn.isEmpty {
+                        if model.isOff(live.pc), !model.pcLabel(live.pc).isEmpty {
+                            Text("\(model.pcLabel(live.pc)): нет связи").font(.ui(12)).foregroundStyle(Theme.dim).accessibilityIdentifier("chatOff")
+                        }
+                        if !model.uiWarn.isEmpty, live.pc.isEmpty {
                             Text("Сообщения уйдут мимо окна Кондуктора: \(model.uiWarn)").font(.ui(12)).foregroundStyle(Theme.yellow)
                         }
                         if live.question != nil, !(model.asks[sid]?.sent ?? false) { AskCard(tab: live) }
                         if !live.tasks.isEmpty { TasksBar(tasks: live.tasks) }
-                        Composer(draftKey: sid, wsId: live.workspaceId, placeholder: live.question != nil ? "Или напиши сообщение" : "Ask to make changes",
+                        Composer(draftKey: sid, wsId: live.workspaceId, pc: live.pc, placeholder: live.question != nil ? "Или напиши сообщение" : "Ask to make changes",
                                  modelLabel: model.modelLabel(live.model, live.effort, live.agent), modelIcon: live.agent == "claude", canStop: live.canStop,
                                  onModel: { showModels = true },
                                  onStop: { stop() },
@@ -49,26 +52,27 @@ struct ChatView: View {
                 }
                 if let repo = t?.repo, !repo.isEmpty {
                     ToolbarItem(placement: .topBarTrailing) {
-                        Button { model.path.append(.new(repo: repo)) } label: { Image(systemName: "plus") }
+                        Button { model.path.append(.new(repo: repo, pc: t?.pc)) } label: { Image(systemName: "plus") }
                             .accessibilityLabel("Новый чат в \(repo)").accessibilityIdentifier("newHere")
                     }
                 }
             }
             .sheet(isPresented: $showModels) {
                 if let live {
-                    ModelSheet(current: (live.model, live.effort, live.agent), lockAgent: true, fast: live.fast, onFast: { on in
+                    ModelSheet(current: (live.model, live.effort, live.agent), lockAgent: true, pc: live.pc, fast: live.fast, onFast: { on in
                         Task {
-                            do { _ = try await model.api.act("/api/tabs/\(sid)/model", ["model": live.model ?? "", "effort": live.effort ?? "", "agent": live.agent, "fast": on]); await model.loadTabs() }
+                            do { _ = try await model.api(sid: sid).act("/api/tabs/\(sid)/model", ["model": live.model ?? "", "effort": live.effort ?? "", "agent": live.agent, "fast": on]); await model.loadTabs(model.pc(sid)) }
                             catch { model.alert = "Fast mode не переключился: \(error.localizedDescription)" }
                         }
                     }) { m in
                         Task {
-                            do { _ = try await model.api.act("/api/tabs/\(sid)/model", ["model": m.model, "effort": m.level ?? "", "agent": m.agent]); await model.loadTabs() }
+                            do { _ = try await model.api(sid: sid).act("/api/tabs/\(sid)/model", ["model": m.model, "effort": m.level ?? "", "agent": m.agent]); await model.loadTabs(model.pc(sid)) }
                             catch { model.alert = "Модель не сменилась: \(error.localizedDescription)" }
                         }
                     }
                 }
             }
+            .environment(\.chatComputer, model.pc(sid))
             .environment(\.openURL, OpenURLAction { url in model.open(url, sid: sid, ws: nil) })
             .onChange(of: live != nil) { _, open in
                 if open { Task { try? await Task.sleep(for: .milliseconds(400)); jump += 1 } }
@@ -123,8 +127,8 @@ struct ChatView: View {
 
     private func stop() {
         Task {
-            do { _ = try await model.api.act("/api/tabs/\(sid)/stop", [:]) } catch { model.alert = "Не остановилось: \(error.localizedDescription)" }
-            await model.loadTabs()
+            do { _ = try await model.api(sid: sid).act("/api/tabs/\(sid)/stop", [:]) } catch { model.alert = "Не остановилось: \(error.localizedDescription)" }
+            await model.loadTabs(model.pc(sid))
         }
     }
 }
@@ -212,7 +216,7 @@ struct FeedView: View {
         Task {
             let t0 = Date.now
             try? await Task.sleep(for: .milliseconds(300))
-            await chat.refresh(); await model.loadTabs()
+            await chat.refresh(); await model.loadTabs(model.pc(sid))
             let rest = (model.uiTest ? 4 : 0.8) - Date.now.timeIntervalSince(t0)
             if rest > 0 { try? await Task.sleep(for: .seconds(rest)) }
             pull.busy = false; pull.progress = 0
@@ -246,12 +250,12 @@ struct FeedView: View {
                 }
                 if working { MatrixIcon(state: .working, size: 22).padding(.vertical, 4).accessibilityIdentifier("working") }
                 ForEach(chat.queue) { it in
-                    Bubble(text: AttributedString(it.text), note: it.failed ? "Кондуктор не смог отправить" : chat.archived == "place" ? "ждёт: рабочее место в архиве" : chat.archived != nil ? "ждёт: чат закрыт" : chat.paused ? "очередь на паузе" : "в очереди Кондуктора", pending: true)
+                    Bubble(text: AttributedString(it.text), note: it.failed ? "Кондуктор не смог отправить" : chat.archived == "place" ? "ждёт: рабочее место в архиве" : chat.archived != nil ? "ждёт: чат закрыт" : chat.paused ? "очередь на паузе" : model.pc(sid).isEmpty ? "в очереди Кондуктора" : "в очереди", pending: true)
                 }
                 if chat.paused && chat.archived == nil && !chat.queue.isEmpty {
                     Button("Продолжить очередь") {
                         Task {
-                            do { _ = try await model.api.act("/api/tabs/\(sid)/resume", [:]); await chat.poll(); await model.loadTabs() }
+                            do { _ = try await model.api(sid: sid).act("/api/tabs/\(sid)/resume", [:]); await chat.poll(); await model.loadTabs(model.pc(sid)) }
                             catch { model.alert = "Очередь не продолжилась: \(error.localizedDescription)" }
                         }
                     }
@@ -259,11 +263,11 @@ struct FeedView: View {
                 }
                 ForEach(model.outgoing(sid)) { o in
                     Bubble(text: AttributedString(o.norm), files: o.files,
-                           note: o.state == "ok" ? (o.body["mode"] == "queue" ? "в очереди" : "отправлено") : o.state == "net" ? "нет связи с Маком, повторяю…" : "отправляется…",
+                           note: o.state == "ok" ? (o.body["mode"] == "queue" ? "в очереди" : "отправлено") : o.state == "net" ? "\(model.api(sid: sid).lost), повторяю…" : "отправляется…",
                            pending: true)
                 }
                 if chat.stale && chat.loaded {
-                    HStack(spacing: 8) { ProgressView().controlSize(.small); Text("Обновляю с Мака…").font(.ui(13)).foregroundStyle(Theme.faint) }
+                    HStack(spacing: 8) { ProgressView().controlSize(.small); Text(model.isOff(model.pc(sid)) ? "\(model.api(sid: sid).lost), показана копия" : "Обновляю…").font(.ui(13)).foregroundStyle(Theme.faint) }
                         .frame(maxWidth: .infinity).accessibilityIdentifier("stale")
                 }
                 Color.clear.frame(height: 1).id("bottom")
@@ -502,6 +506,7 @@ struct StepThumbs: View {
 
 struct Thumb: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.chatComputer) private var pc
     var src: String
     var alt: String
     @State private var image: UIImage?
@@ -509,7 +514,7 @@ struct Thumb: View {
     @State private var visible = false
 
     var body: some View {
-        Button { model.image = ImageRef(src: src, alt: alt) } label: {
+        Button { model.image = ImageRef(src: src, alt: alt, pc: pc) } label: {
             Theme.card.frame(width: 48, height: 36)
                 .overlay(alignment: .top) {
                     if let image { Image(uiImage: image).resizable().aspectRatio(contentMode: .fill) }
@@ -529,7 +534,7 @@ struct Thumb: View {
             guard visible, image == nil else { return }
             try? await Task.sleep(for: .milliseconds(120))
             guard !Task.isCancelled else { return }
-            let got = await ImageStore.load(model.api, src: src, width: 160)
+            let got = await ImageStore.load(model.api(pc: pc), src: src, width: 160)
             if Task.isCancelled && got == nil { return }
             image = got; failed = got == nil
         }
@@ -604,6 +609,7 @@ struct ModelSheet: View {
     @Environment(\.dismiss) private var dismiss
     var current: (model: String?, effort: String?, agent: String)
     var lockAgent: Bool
+    var pc = ""
     var fast: Bool? = nil
     var onFast: ((Bool) -> Void)? = nil
     var pick: (FavModel) -> Void
@@ -613,15 +619,15 @@ struct ModelSheet: View {
     @State private var all = false
 
     var body: some View {
-        let list = model.models
+        let list = model.models(pc: pc)
 
         let favs = uniqModels(lockAgent ? list.filter { $0.agent == current.agent } : list)
 
-        let full = model.catalog.filter { !lockAgent || $0.agent == current.agent }
+        let full = model.catalog(pc: pc).filter { !lockAgent || $0.agent == current.agent }
             .map { FavModel(["id": "all-" + $0.id, "model": $0.model, "agent": $0.agent]) }
         let extra = full.filter { c in !favs.contains { $0.model == c.model && $0.agent == c.agent } }
         let shown = all ? full : favs
-        let info = model.catalogModel(current.model, current.agent)
+        let info = pc.isEmpty ? model.catalogModel(current.model, current.agent) : nil
         let cur = effort ?? current.effort
         VStack(spacing: 0) {
             ZStack {
@@ -641,7 +647,7 @@ struct ModelSheet: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
                     if shown.isEmpty { Text(model.modelsError ?? "Загружаю модели…").font(.ui(15)).foregroundStyle(Theme.dim).frame(maxWidth: .infinity).padding(.top, 20) }
-                    let levels = info?.efforts ?? current.model.flatMap { model.efforts[$0] } ?? uniq(list.filter { $0.model == current.model }.compactMap(\.level))
+                    let levels = info?.efforts ?? current.model.flatMap { model.efforts(pc: pc)[$0] } ?? uniq(list.filter { $0.model == current.model }.compactMap(\.level))
                     let canFast = fast != nil && (info?.fast ?? false)
                     if !all, levels.count > 1 || canFast, let m = current.model {
                         VStack(alignment: .leading, spacing: 0) {
@@ -701,7 +707,7 @@ struct ModelSheet: View {
         .presentationDetents([.medium, .large])
         .presentationDragIndicator(.visible)
         .presentationBackground(Theme.sheet)
-        .task { await model.loadModels() }
+        .task { if let f = model.far(pc) { await f.loadLists() } else { await model.loadModels() } }
     }
 
     private func uniq(_ a: [String]) -> [String] { var s = Set<String>(); return a.filter { s.insert($0).inserted } }
@@ -770,15 +776,18 @@ struct NewChatView: View {
 
     private let from: String?
     @State private var repo: String?
+
+    @State private var pc: String
     @State private var picked: (model: String?, effort: String?, agent: String)?
     @State private var showModels = false
     @State private var sent: (text: String, files: [String])?
     @State private var note = "отправляется…"
     @State private var token = UUID()
 
-    init(preset: String? = nil, repo: String? = nil) {
+    init(preset: String? = nil, repo: String? = nil, pc: String? = nil) {
         self.preset = preset; from = repo
         _repo = State(initialValue: repo)
+        _pc = State(initialValue: preset != nil ? "" : pc ?? UserDefaults.standard.string(forKey: "newComputer") ?? "")
     }
 
     private var here: Workspace? { preset.flatMap { model.workspace($0) } }
@@ -787,7 +796,7 @@ struct NewChatView: View {
 
         if model.uiTest, let m = UserDefaults.standard.string(forKey: "testModel") { return (m, UserDefaults.standard.string(forKey: "testEffort"), "claude") }
         if let here { return (here.model, here.effort, "claude") }
-        if let f = model.models.first { return (f.model, f.level, f.agent) }
+        if let f = model.models(pc: pc).first { return (f.model, f.level, f.agent) }
         return (nil, nil, "claude")
     }
 
@@ -797,7 +806,7 @@ struct NewChatView: View {
                 if let sent {
                     Bubble(text: AttributedString(sent.text), files: sent.files, note: note, pending: true).accessibilityIdentifier("newNote")
                 } else {
-                    Text(here == nil ? "Первое сообщение заведёт новое рабочее место в выбранном репо" : "Первое сообщение создаст новую вкладку в этом рабочем месте")
+                    Text(!pc.isEmpty ? "Первое сообщение запустит задачу: \(model.pcLabel(pc)), своя папка от свежего \(repo ?? "репо")" : here == nil ? "Первое сообщение заведёт новое рабочее место в выбранном репо" : "Первое сообщение создаст новую вкладку в этом рабочем месте")
                         .font(.ui(15)).foregroundStyle(Theme.faint)
                         .multilineTextAlignment(.center).frame(maxWidth: .infinity).padding(.top, 120)
                 }
@@ -808,7 +817,7 @@ struct NewChatView: View {
         .scrollDismissesKeyboard(.interactively)
         .safeAreaInset(edge: .bottom, spacing: 0) {
             if sent == nil {
-                Composer(draftKey: "new", wsId: preset, placeholder: "What do you want to work on?", modelLabel: model.modelLabel(mdl.model, mdl.effort, mdl.agent), modelIcon: mdl.agent == "claude",
+                Composer(draftKey: "new", wsId: preset, pc: pc, placeholder: "What do you want to work on?", modelLabel: model.modelLabel(mdl.model, mdl.effort, mdl.agent), modelIcon: mdl.agent == "claude",
                          canStop: false, focusOnAppear: true,
                          header: { AnyView(picker) },
                          onModel: { showModels = true }, onStop: {},
@@ -823,19 +832,30 @@ struct NewChatView: View {
                     .padding(.horizontal, 14).frame(height: 44).glassEffect(.regular, in: .capsule)
             }
         }
-        .sheet(isPresented: $showModels) { ModelSheet(current: mdl, lockAgent: false) { m in picked = (m.model, m.level, m.agent) } }
+        .sheet(isPresented: $showModels) { ModelSheet(current: mdl, lockAgent: false, pc: pc) { m in picked = (m.model, m.level, m.agent) } }
         .task {
             if preset != nil { await model.loadWorkspaces(); return }
+            if !pc.isEmpty, model.far(pc) == nil || model.isOff(pc) { pc = "" }
             pickRepo()
-            await model.loadRepos()
-            pickRepo()
-            if model.repos.isEmpty { model.alert = "Не загрузился список репо с Мака" }
+            await loadRepos()
+        }
+        .onChange(of: pc) { _, _ in
+            picked = nil; pickRepo()
+            Task { await loadRepos() }
         }
     }
 
+    private func loadRepos() async {
+        let at = pc
+        if let f = model.far(at) { await f.loadLists() } else { await model.loadRepos() }
+        guard at == pc else { return }
+        pickRepo()
+        if model.repos(pc: at).isEmpty { model.alert = "Не загрузился список репо" + (at.isEmpty ? " с Мака" : ": \(model.pcLabel(at))") }
+    }
+
     private func pickRepo() {
-        if from != nil { return }
-        let names = model.repos.map(\.name)
+        let names = model.repos(pc: pc).map(\.name)
+        if names.isEmpty, from != nil { return }
         if let r = repo, names.contains(r) { return }
         let last = UserDefaults.standard.string(forKey: "newRepo")
         repo = [last, model.tabs.first?.repo].compactMap { $0 }.first { names.contains($0) } ?? names.first
@@ -849,8 +869,37 @@ struct NewChatView: View {
             }
             .foregroundStyle(Theme.dim)
         } else {
+            HStack(spacing: 18) {
+                repoMenu
+                if model.computers.count > 1 { computerMenu }
+            }
+        }
+    }
+
+    private var computerMenu: some View {
+        Menu {
+            ForEach(model.computers) { c in
+                let why = !c.connected ? "не подключён" : model.isOff(c.id) && !c.main ? "нет связи" : ""
+                Button { pc = c.id } label: {
+                    if c.id == pc { Label(c.label, systemImage: "checkmark") } else { Text(c.label) }
+                    if !why.isEmpty { Text(why) }
+                }
+                .disabled(!why.isEmpty)
+            }
+        } label: {
+            HStack(spacing: 5) {
+                Image(systemName: "desktopcomputer").font(.system(size: 12, weight: .medium))
+                Text(model.pcLabel(pc)).font(.ui(14.5)).lineLimit(1)
+                Image(systemName: "chevron.down").font(.system(size: 11, weight: .semibold))
+            }
+            .foregroundStyle(Theme.dim)
+        }
+        .accessibilityIdentifier("computerPicker")
+    }
+
+    private var repoMenu: some View {
             Menu {
-                ForEach(model.repos) { r in
+                ForEach(model.repos(pc: pc)) { r in
                     Button { repo = r.name; UserDefaults.standard.set(r.name, forKey: "newRepo") } label: {
                         if r.name == repo { Label(r.name, systemImage: "checkmark") } else { Text(r.name) }
                     }
@@ -864,7 +913,6 @@ struct NewChatView: View {
                 .foregroundStyle(Theme.dim)
             }
             .accessibilityIdentifier("repoPicker")
-        }
     }
 
     private func send(_ typed: String, _ mentions: [String], _ files: [String]) {
@@ -874,15 +922,15 @@ struct NewChatView: View {
         sent = (typed, files); note = "отправляется…"
         let tok = token
         let m = mdl
-        let ws = preset, rp = preset == nil ? repo : nil
+        let ws = preset, rp = preset == nil ? repo : nil, at = pc
         Task {
             do {
-                let id = try await model.sendNew(ws: ws, repo: rp, typed: typed, mentions: mentions, files: files, model: m.model, effort: m.effort, agent: m.agent,
+                let id = try await model.sendNew(ws: ws, repo: rp, pc: at, typed: typed, mentions: mentions, files: files, model: m.model, effort: m.effort, agent: m.agent,
                                                  onNote: { n in Task { @MainActor in note = n } })
                 note = "готово, открываю…"
 
                 for _ in 0..<45 {
-                    await model.loadTabs()
+                    await model.loadTabs(at)
                     if model.tab(id) != nil {
                         if tok == token, case .new = model.path.last { model.path[model.path.count - 1] = .chat(id) }
                         return

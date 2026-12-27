@@ -150,7 +150,7 @@ struct AskCard: View {
         let sid = tab.id
         Task {
             do {
-                _ = try await model.api.act("/api/tabs/\(sid)/answer", body)
+                _ = try await model.api(sid: sid).act("/api/tabs/\(sid)/answer", body)
                 edit { $0.sending = false; $0.sent = true }
             } catch {
                 edit { $0.sending = false }

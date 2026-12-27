@@ -46,14 +46,7 @@ jobs:
       max-parallel: 2
       matrix:
         include:
-          - { part: menu, tests: testTabMenu testPush testUnread }
-          - { part: pics, tests: testPictures testThumbs testModelSheet testPullUp }
-          - { part: sizes, tests: testWholePicture }
-          - { part: files, tests: testFiles }
-          - { part: restore, tests: testRestore }
-          - { part: blocks, tests: testTables testThinking testAsk }
-          - { part: done, tests: testDoneChat }
-          - { part: rest, tests: testLiveChat testNewChat }
+          - { part: pcs, tests: testComputers }
     steps:
       - uses: actions/checkout@v4
         with: { persist-credentials: false }

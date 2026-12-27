@@ -36,11 +36,12 @@ struct DocView: View {
                 ToolbarItem(placement: .topBarTrailing) { CopyButton(text: text) }
             }
         }
+        .environment(\.chatComputer, ref.pc)
         .environment(\.openURL, OpenURLAction { url in model.open(url, sid: ref.sid, ws: ref.ws, base: doc?.s("dir") ?? "") })
         .task {
             guard doc == nil else { return }
             do {
-                let got = try await model.api.get("/api/file?" + ref.query)
+                let got = try await model.api(pc: ref.pc).get("/api/file?" + ref.query)
                 if got.s("text") == nil {
                     if model.path.last == .doc(ref) { model.path.removeLast() }
                     model.openFile(ref)

@@ -24,6 +24,9 @@ final class API: @unchecked Sendable {
 
     static let build = Int(Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "") ?? 0
 
+    let lost: String
+    init(lost: String = "нет связи с Маком") { self.lost = lost }
+
     private let lock = NSLock()
     private var _base: URL?
     var base: URL? {
@@ -81,7 +84,7 @@ final class API: @unchecked Sendable {
         let data: Data, resp: URLResponse
         do { (data, resp) = try await session.data(for: req) } catch {
             if error is CancellationError || (error as? URLError)?.code == .cancelled { throw CancellationError() }
-            throw APIError(message: "нет связи с Маком", net: true)
+            throw APIError(message: lost, net: true)
         }
         let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
         let obj = (try? JSONSerialization.jsonObject(with: data)) as? JSON
@@ -130,7 +133,7 @@ final class API: @unchecked Sendable {
         let tmp: URL, resp: URLResponse
         do { (tmp, resp) = try await session.download(for: r, delegate: DownloadWatch(progress)) } catch {
             if error is CancellationError || (error as? URLError)?.code == .cancelled { throw CancellationError() }
-            throw APIError(message: "нет связи с Маком", net: true)
+            throw APIError(message: lost, net: true)
         }
         guard (200..<300).contains((resp as? HTTPURLResponse)?.statusCode ?? 0) else {
             let err = (try? Data(contentsOf: tmp)).flatMap { (try? JSONSerialization.jsonObject(with: $0)) as? JSON }?.s("error")

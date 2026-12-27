@@ -252,6 +252,93 @@ def page(items, turns, before=None):
     start = users[-turns] if len(users) >= turns else 0
     return start, hi
 
+PCS = {'on': False, 'port': 0}
+FAR_OLD = 'c0000000-0000-4000-8000-000000000001'
+FAR_NEW = 'c0000000-0000-4000-8000-000000000002'
+
+def computers():
+    row = lambda i, label, kind, me, urls: {'id': i, 'label': label, 'kind': kind, 'self': me, 'urls': urls}
+    return [row('mini-a', 'Mac mini Анна', 'claude', False, [f"http://127.0.0.1:{PCS['port']}"]), row('mini-o', 'Mac mini Олег', 'conductor', False, []),
+            row('air-a', 'MacBook Air Анна', 'claude', False, []), row('air-o', 'MacBook Air Олег', 'conductor', True, [])]
+
+SHELL = 'for i in $(seq 1 100); do echo $i; sleep 1; done'
+FAR_FIRST = [(0.5, {'k': 'thinking', 'text': "I'm checking that `wc -l` counts newlines, which is fine, and I'll answer in one sentence."}),
+             (2, {'k': 'tool', 'id': 'f1', 'name': 'Bash', 'label': 'Show the file and sum its numbers', 'detail': "cat sklad.txt; grep -oE '[0-9]+' sklad.txt | paste -sd+ - | bc"}),
+             (3, {'k': 'result', 'id': 'f1', 'text': 'яблоки 3\nгруши 5\nсливы 7\n\n15', 'err': False}),
+             (3, {'k': 'tool', 'id': 'f2', 'name': 'Read', 'label': 'icon.png', 'detail': 'img/icon.png'}),
+             (3, {'k': 'result', 'id': 'f2', 'text': '', 'err': False, 'images': [f'/api/shot?sid={FAR_NEW}&pos=3&n=0']}),
+             (4, {'k': 'text', 'text': 'Сумма чисел в файле — 15 (яблоки 3, груши 5, сливы 7), команда в терминале это подтвердила.'}),
+             (4, {'k': 'end', 'err': False})]
+FAR_LONG = [(0.5, {'k': 'tool', 'id': 'f3', 'name': 'Bash', 'label': 'Count to 100, one number per second', 'detail': SHELL})]
+
+class Far(BaseHTTPRequestHandler):
+    turns, log, off = [], [], False
+    log_message = lambda *a: None
+
+    def _json(self, obj):
+        body = json.dumps(obj, ensure_ascii=False).encode()
+        self.send_response(200)
+        self.send_header('Content-Type', 'application/json; charset=utf-8')
+        self.send_header('Content-Length', str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    @classmethod
+    def items(cls):
+        out = []
+        for n, (at, text, steps, stopped) in enumerate(cls.turns):
+            out.append({'k': 'user', 'text': text, 'ts': NOW, 'id': f'fu{n}'})
+            out += [{**x, 'ts': NOW} for after, x in steps if (stopped or time.time()) - at >= after]
+            if stopped:
+                out += [{'k': 'result', 'id': 'f3', 'text': 'остановлено', 'err': True, 'ts': NOW}, {'k': 'end', 'err': True, 'ts': NOW}]
+        return out
+
+    @classmethod
+    def busy(cls):
+        return bool(cls.turns) and cls.items()[-1]['k'] != 'end'
+
+    def do_GET(self):
+        if Far.off:
+            return self.connection.close()
+        u = urlparse(self.path)
+        Far.log.append('GET ' + self.path)
+        if u.path == '/api/tabs':
+            tabs = [{**tab(FAR_OLD, 'Счёт строк', 'app', 'far-1'), 'model': 'sonnet-5-5-1m', 'created_at': '2026-01-01T00:00:00.000Z'}]
+            if Far.turns:
+                tabs.insert(0, {**tab(FAR_NEW, 'Сумма в файле', 'app', 'far-2', 'working' if Far.busy() else 'idle', effort='low'),
+                                'model': 'sonnet-5-5-1m', 'created_at': NOW, 'phone': {'running': Far.busy(), 'queued': 0}})
+            return self._json({'tabs': tabs, 'ui': ''})
+        if u.path == '/api/repos':
+            return self._json({'repos': [{'id': 'far', 'name': 'app'}]})
+        if u.path == '/api/models':
+            return self._json({'models': [{'id': 'm1', 'agent': 'claude', 'model': 'sonnet-5-5-1m', 'thinkingLevel': 'low'}], 'efforts': {'sonnet-5-5-1m': ['low', 'medium', 'high']}, 'all': []})
+        if u.path == '/api/new':
+            return self._json({'ok': True, 'state': 'sent', 'id': FAR_NEW})
+        if u.path == '/api/shot':
+            body = picture(800, 500)
+            self.send_response(200)
+            self.send_header('Content-Type', 'image/png')
+            self.send_header('Content-Length', str(len(body)))
+            self.end_headers()
+            return self.wfile.write(body)
+        if u.path.endswith('/messages'):
+            items = Far.items() if FAR_NEW in u.path else turn(1, 1)
+            q = parse_qs(u.query)
+            at = int(q['db'][0]) if 'db' in q else 0
+            return self._json({'items': items[at:], 'first': {'db': 1, 'ts': NOW}, 'more': False, 'queue': [], 'cursor': {'db': len(items), 'ph': 0}})
+        return self._json({'chats': [], 'more': False})
+
+    def do_POST(self):
+        body = self.rfile.read(int(self.headers.get('Content-Length') or 0)).decode(errors='replace')
+        if Far.off:
+            return self.connection.close()
+        Far.log.append('POST ' + self.path + ' ' + body[:200])
+        if self.path == '/api/new' or self.path.endswith('/send'):
+            Far.turns.append([time.time(), json.loads(body).get('text', ''), FAR_LONG if Far.turns else FAR_FIRST, 0])
+        if self.path.endswith('/stop') and Far.turns:
+            Far.turns[-1][3] = time.time()
+        return self._json({'ok': True, 'state': 'creating' if self.path == '/api/new' else 'sent', 'id': '', 'key': 'k'})
+
 class H(BaseHTTPRequestHandler):
     def log_message(self, *a):
         pass
@@ -270,7 +357,7 @@ class H(BaseHTTPRequestHandler):
         parts = [p for p in u.path.split('/') if p]
         LOG.append('GET ' + self.path + ' build=' + (self.headers.get('X-App-Build') or ''))
         if parts == ['api', 'tabs']:
-            return self._json({'tabs': TABS, 'ui': '', 'v': 'fixture', 'limits': LIMITS,
+            return self._json({'tabs': TABS, 'ui': '', 'v': 'fixture', 'limits': LIMITS, **({'computers': computers()} if PCS['on'] else {}),
                                'app': {'build': APP['build'], 'url': 'http://127.0.0.1/none'}})
         if parts == ['api', 'models']:
             efforts = ['low', 'medium', 'high', 'xhigh', 'max', 'ultracode']
@@ -281,6 +368,9 @@ class H(BaseHTTPRequestHandler):
                                'all': [{'agent': 'claude', 'model': 'opus-5-5-1m', 'label': 'Opus 5.5', 'efforts': efforts, 'fast': True},
                                        {'agent': 'claude', 'model': 'fable-5-2', 'label': 'Fable 5.2', 'efforts': efforts, 'fast': True},
                                        {'agent': 'claude', 'model': 'sonnet-5-5-1m', 'label': 'Sonnet 5.5', 'efforts': efforts[:5], 'fast': False}]})
+        if len(parts) == 2 and parts[0] == 'pcs':
+            PCS['on'], Far.off = True, parts[1] == 'off'
+            return self._json({'log': Far.log})
         if parts == ['api', 'repos']:
             return self._json({'repos': [{'id': 'r-site', 'name': 'site'}, {'id': 'r-app', 'name': 'app'}]})
         if parts == ['api', 'new']:
@@ -421,4 +511,6 @@ class H(BaseHTTPRequestHandler):
 
 if __name__ == '__main__':
     port = int(sys.argv[1]) if len(sys.argv) > 1 else 8790
+    PCS['port'] = port + 1
+    threading.Thread(target=ThreadingHTTPServer(('127.0.0.1', port + 1), Far).serve_forever, daemon=True).start()
     ThreadingHTTPServer(('127.0.0.1', port), H).serve_forever()

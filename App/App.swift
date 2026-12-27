@@ -35,7 +35,7 @@ struct RootView: View {
                 .navigationDestination(for: Route.self) { r in
                     switch r {
                     case .chat(let sid): ChatView(opened: sid)
-                    case .new(let ws, let repo): NewChatView(preset: ws, repo: repo)
+                    case .new(let ws, let repo, let pc): NewChatView(preset: ws, repo: repo, pc: pc)
                     case .history: HistoryView()
                     case .doc(let ref): DocView(ref: ref)
                     }

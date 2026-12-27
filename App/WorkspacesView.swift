@@ -46,6 +46,12 @@ struct WorkspacesView: View {
                 Text(search.isEmpty ? "Открытых вкладок нет" : "Ничего не нашлось")
                     .font(.ui(15)).foregroundStyle(Theme.dim).frame(maxWidth: .infinity).padding(.top, 60).plainRow()
             }
+            ForEach(model.computers.filter { $0.connected && model.isOff($0.id) }) { c in
+                if !model.pcLabel(c.id).isEmpty {
+                    Text("\(c.label): нет связи").font(.ui(13)).foregroundStyle(Theme.dim).padding(.vertical, 4)
+                        .accessibilityIdentifier("off-\(c.label)").plainRow()
+                }
+            }
             ForEach(repos) { repo in
 
                 Text(repo.id.isEmpty ? "без репо" : repo.id)
@@ -55,17 +61,17 @@ struct WorkspacesView: View {
                     .accessibilityIdentifier("repo-\(repo.id)")
                     .plainRow()
                 ForEach(repo.tabs) { t in
-                    TabRow(tab: t, context: "")
+                    TabRow(tab: t, context: model.pcLabel(t.pc))
                         .contextMenu { menu(t) }
                         .plainRow()
                         .swipeActions(edge: .trailing, allowsFullSwipe: false) {
                             Button { model.close(t) } label: { Image(systemName: "archivebox.fill").accessibilityLabel("Архив") }
                                 .tint(Theme.purple)
-                            Button { model.setNotify(t, !t.notify) } label: {
+                            if model.canNotify(t) { Button { model.setNotify(t, !t.notify) } label: {
                                 Image(systemName: t.notify ? "bell.slash.fill" : "bell.fill")
                                     .accessibilityLabel(t.notify ? "Выключить уведомления" : "Включить уведомления")
                             }
-                            .tint(Theme.orange)
+                            .tint(Theme.orange) }
                         }
                 }
             }
@@ -112,8 +118,10 @@ struct WorkspacesView: View {
     }
 
     @ViewBuilder private func menu(_ t: Tab) -> some View {
-        Button { model.setNotify(t, !t.notify) } label: {
-            Label(t.notify ? "Выключить уведомления" : "Включить уведомления", systemImage: t.notify ? "bell.slash" : "bell")
+        if model.canNotify(t) {
+            Button { model.setNotify(t, !t.notify) } label: {
+                Label(t.notify ? "Выключить уведомления" : "Включить уведомления", systemImage: t.notify ? "bell.slash" : "bell")
+            }
         }
         Button { name = t.title; renaming = t } label: { Label("Переименовать", systemImage: "pencil") }
         let unread = model.isUnread(t)
@@ -140,7 +148,7 @@ struct TabRow: View {
 
     var body: some View {
         let st = tab.state, unread = model.isUnread(tab)
-        let meta = [st.text, tab.queued > 0 ? "\(tab.queued) queued" : "", context].filter { !$0.isEmpty }.joined(separator: " · ")
+        let meta = [model.isOff(tab.pc) && !context.isEmpty ? "нет связи" : st.text, tab.queued > 0 ? "\(tab.queued) queued" : "", context].filter { !$0.isEmpty }.joined(separator: " · ")
         Button { model.path.append(.chat(tab.id)) } label: {
             HStack(alignment: .top, spacing: 16) {
                 MatrixIcon(state: st, unread: unread).padding(.top, 3)
@@ -272,7 +280,7 @@ struct HistoryView: View {
                     HStack(alignment: .top) {
                         VStack(alignment: .leading, spacing: 3) {
                             Text(t.title).font(.ui(17)).foregroundStyle(Theme.text).lineLimit(1)
-                            Text([t.repo, t.branch ?? ""].filter { !$0.isEmpty }.joined(separator: " · ")).font(.ui(15)).foregroundStyle(Theme.dim).lineLimit(1)
+                            Text([t.repo, model.pcLabel(t.pc).isEmpty ? t.branch ?? "" : model.pcLabel(t.pc)].filter { !$0.isEmpty }.joined(separator: " · ")).font(.ui(15)).foregroundStyle(Theme.dim).lineLimit(1)
                         }
                         Spacer()
                         Text(Fmt.ago(t.lastAt)).font(.ui(15)).foregroundStyle(Theme.dim)
@@ -297,9 +305,17 @@ struct HistoryView: View {
         loadingMore = m
         defer { loadingMore = false }
         do {
-            let r = try await model.api.get("/api/archive?offset=\(m ? chats.count : 0)")
-            let list = r.a("chats").map(Tab.init)
-            chats = m ? chats + list : list
+
+            var far: [Tab] = []
+            if !m {
+                for (id, f) in model.others where !f.off {
+                    let got = (try? await f.api.get("/api/archive"))?.a("chats") ?? []
+                    far += got.map { var t = Tab($0); t.pc = id; model.setHome(t.id, id); return t }
+                }
+                if !far.isEmpty { chats = far }
+            }
+            let r = try await model.api.get("/api/archive?offset=\(m ? chats.filter { $0.pc.isEmpty }.count : 0)")
+            chats = ((m ? chats : far) + r.a("chats").map(Tab.init)).sorted { ($0.lastAt ?? "") > ($1.lastAt ?? "") }
             more = r.b("more")
             if chats.isEmpty { state = "Закрытых чатов нет" }
         } catch { if m { model.alert = "Не загрузилось: \(error.localizedDescription)" } else { state = "Не загрузилось: \(error.localizedDescription)" } }

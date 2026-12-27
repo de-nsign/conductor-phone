@@ -40,6 +40,7 @@ extension AppModel {
         file = FileOpen(ref: ref, name: ref.name)
         fileTask = Task {
             do {
+                let api = api(pc: ref.pc)
                 let info = try await api.get("/api/file?" + ref.query)
                 try Task.checkCancellation()
                 if info.s("text") != nil { file = nil; path.append(.doc(ref)); return }

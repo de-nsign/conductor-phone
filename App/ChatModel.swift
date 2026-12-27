@@ -112,7 +112,7 @@ final class ChatModel {
     func measure() async -> String {
         guard let app else { return "" }
         var t = Date.now
-        guard let r = try? await app.api.get(tailPath) else { return "чат \(sid.prefix(8)): Мак не ответил" }
+        guard let r = try? await app.api(sid: sid).get(tailPath) else { return "чат \(sid.prefix(8)): Мак не ответил" }
         apply(r)
         let net = Int(Date.now.timeIntervalSince(t) * 1000)
         t = .now
@@ -157,7 +157,7 @@ final class ChatModel {
         }
         defer { fallback?.cancel() }
         do {
-            let r = try await app.api.get(tailPath)
+            let r = try await app.api(sid: sid).get(tailPath)
             guard g == gen else { return }
             fallback?.cancel()
             let netMs = Int(Date.now.timeIntervalSince(t0) * 1000)
@@ -177,7 +177,7 @@ final class ChatModel {
         guard let app, loaded, !polling, !loading, let c = cursor else { return }
         polling = true
         let g = gen
-        let r = try? await app.api.get("/api/tabs/\(sid)/messages?db=\(c.db)&ph=\(c.ph)&turns=\(Self.turns)")
+        let r = try? await app.api(sid: sid).get("/api/tabs/\(sid)/messages?db=\(c.db)&ph=\(c.ph)&turns=\(Self.turns)")
         polling = false
         guard let r, g == gen else { return }
         if r.b("more") { await load(force: true); return }
@@ -199,7 +199,7 @@ final class ChatModel {
         defer { restoring = false; restoreSlow = false; slow.cancel() }
         let old = sid
         do {
-            let r = try await app.api.post("/api/tabs/\(old)/unarchive", ["new": newBranch, "key": API.newKey()], timeout: Self.restoreLimit)
+            let r = try await app.api(sid: sid).post("/api/tabs/\(old)/unarchive", ["new": newBranch, "key": API.newKey()], timeout: Self.restoreLimit)
             if let ask = r.s("ask") { askBranch = ask; return }
             let id = r.s("id") ?? old
             if let words = r.s("draft"), app.draft(id).isEmpty { app.setDraft(id, words) }
@@ -237,7 +237,7 @@ final class ChatModel {
         guard let app, more, !loadingEarlier, loaded else { return }
         loadingEarlier = true; defer { loadingEarlier = false }
         let g = gen
-        guard let r = try? await app.api.get("/api/tabs/\(sid)/messages?before=\(first.db)&ts=\(q(first.ts))&turns=\(Self.turns)"), g == gen else { return }
+        guard let r = try? await app.api(sid: sid).get("/api/tabs/\(sid)/messages?before=\(first.db)&ts=\(q(first.ts))&turns=\(Self.turns)"), g == gen else { return }
         if let f = r.o("first") { first = (f.i("db") ?? first.db, f.s("ts") ?? first.ts) }
         more = r.b("more")
         entries = make(r.a("items"), earlier: true) + entries
