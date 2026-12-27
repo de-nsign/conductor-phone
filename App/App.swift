@@ -34,7 +34,7 @@ struct RootView: View {
             WorkspacesView()
                 .navigationDestination(for: Route.self) { r in
                     switch r {
-                    case .chat(let sid): ChatView(sid: sid)
+                    case .chat(let sid): ChatView(opened: sid)
                     case .new(let ws, let repo): NewChatView(preset: ws, repo: repo)
                     case .history: HistoryView()
                     case .doc(let ref): DocView(ref: ref)

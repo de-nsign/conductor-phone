@@ -53,6 +53,7 @@ final class AppModel {
     var asks: [String: AskState] = [:]
 
     private(set) var seen: [String: String]
+    private var moves: [String: String] = [:]
     @ObservationIgnored private var folded = UserDefaults.standard.stringArray(forKey: "phone.folded") ?? []
     private(set) var marked: Set<String>
     private var edits: [String: TabEdit] = [:]
@@ -202,7 +203,7 @@ final class AppModel {
             if linkError != nil { linkError = nil }
             let ids = Set(fresh.map(\.id))
             closing.formIntersection(ids)
-            for k in chats.keys where !ids.contains(k) && archived[k] == nil && !path.contains(.chat(k)) { chats[k] = nil; ChatModel.dropCache(k) }
+            for k in chats.keys where !ids.contains(k) && archived[k] == nil && !path.contains(where: { if case .chat(let s) = $0 { return now(s) == k }; return false }) { chats[k] = nil; ChatModel.dropCache(k) }
             if Date.now.timeIntervalSince(savedTabs) > 30, let d = try? JSONSerialization.data(withJSONObject: ["tabs": r.a("tabs"), "limits": r.o("limits") ?? [:]]) {
                 savedTabs = .now
                 let f = Self.tabsFile
@@ -249,7 +250,19 @@ final class AppModel {
     func tab(_ sid: String) -> Tab? { tabs.first { $0.id == sid } }
     func workspace(_ id: String) -> Workspace? { workspaces.first { $0.id == id } }
 
-    func chat(_ sid: String) -> ChatModel {
+    func now(_ sid: String) -> String {
+        var s = sid
+        while let n = moves[s] { s = n }
+        return s
+    }
+    func moved(_ old: String, to id: String, _ c: ChatModel) {
+        guard now(id) != old else { return }
+        chats[id] = c; chats[old] = nil; moves[old] = id
+    }
+    func isOpen(_ sid: String) -> Bool { if case .chat(let s) = path.last { return now(s) == now(sid) }; return false }
+
+    func chat(_ opened: String) -> ChatModel {
+        let sid = now(opened)
         if let c = chats[sid] { return c }
         let c = ChatModel(sid: sid, app: self)
         chats[sid] = c
@@ -356,7 +369,7 @@ final class AppModel {
 
     func openPushed(sid: String, ws: String) {
         showLimits = false; showSettings = false; image = nil
-        if path.last == .chat(sid) { return }
+        if isOpen(sid) { return }
         path = []
         if tab(sid) != nil { path = [.chat(sid)]; return }
         Task {
@@ -528,7 +541,7 @@ final class AppModel {
         }
     }
     private func pushChat(_ sid: String) {
-        if path.last == .chat(sid) { return }
+        if isOpen(sid) { return }
         path.append(.chat(sid))
     }
 }

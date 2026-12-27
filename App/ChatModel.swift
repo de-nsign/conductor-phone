@@ -64,7 +64,7 @@ enum Row: Identifiable {
 
 @MainActor @Observable
 final class ChatModel {
-    let sid: String
+    private(set) var sid: String
     @ObservationIgnored weak var app: AppModel?
     var rows: [Row] = []
     var queue: [QueueItem] = []
@@ -72,6 +72,8 @@ final class ChatModel {
     var archived: String?
     var canRestore = false
     var restoring = false
+    var restoreSlow = false
+    var restoreError: String?
     var askBranch: String?
     var more = false
     var loaded = false
@@ -189,18 +191,40 @@ final class ChatModel {
         setQueue(r)
     }
 
+    static let restoreLimit: TimeInterval = 100
     func restore(newBranch: Bool = false) async {
         guard let app, !restoring else { return }
-        restoring = true; defer { restoring = false }
+        restoring = true; restoreSlow = false; restoreError = nil
+        let slow = Task { [weak self] in try await Task.sleep(for: .seconds(20)); self?.restoreSlow = true }
+        defer { restoring = false; restoreSlow = false; slow.cancel() }
+        let old = sid
         do {
-            let r = try await app.api.act("/api/tabs/\(sid)/unarchive", ["new": newBranch], timeout: 200)
+            let r = try await app.api.post("/api/tabs/\(old)/unarchive", ["new": newBranch, "key": API.newKey()], timeout: Self.restoreLimit)
             if let ask = r.s("ask") { askBranch = ask; return }
-            await app.loadTabs()
-            guard let id = r.s("id"), id != sid else { await poll(); return }
-
+            let id = r.s("id") ?? old
             if let words = r.s("draft"), app.draft(id).isEmpty { app.setDraft(id, words) }
-            if let i = app.path.lastIndex(of: .chat(sid)) { app.path[i] = .chat(id) }
-        } catch { app.alert = "Не вернулось: \(error.localizedDescription)" }
+            if id == old { await app.loadTabs(); await poll() } else { await move(to: id) }
+            if app.tab(sid) == nil { restoreError = "чат вернулся, но в списке его ещё нет" }
+        } catch {
+            guard archived != nil else { return }
+            restoreError = (error as? APIError)?.net == true ? "Мак не ответил" : error.localizedDescription
+        }
+    }
+
+    private func move(to id: String) async {
+        guard let app, id != sid, loaded else { return }
+        for _ in 0..<10 where app.tab(id) == nil {
+            await app.loadTabs()
+            if app.tab(id) == nil { try? await Task.sleep(for: .milliseconds(500)) }
+        }
+        guard app.tab(id) != nil, id != sid else { return }
+        let old = sid
+        gen += 1
+        cursor = (cursor?.db ?? 0, 0)
+        app.moved(old, to: id, self)
+        sid = id
+        archived = nil; canRestore = false; restoreError = nil; paused = false; queue = []
+        await poll()
     }
 
     func refresh() async {
@@ -226,6 +250,7 @@ final class ChatModel {
         if list != queue { queue = list; version += 1 }
         let a = r.s("archived")
         if a != archived { archived = a }
+        if let id = r.s("moved"), id != sid { Task { await move(to: id) } }
         if canRestore != r.b("can_restore") { canRestore = r.b("can_restore") }
         let p = r.b("paused")
         if p != paused { paused = p }

@@ -2,7 +2,8 @@ import SwiftUI
 
 struct ChatView: View {
     @Environment(AppModel.self) private var model
-    let sid: String
+    let opened: String
+    private var sid: String { model.now(opened) }
     @State private var showModels = false
     @State private var atBottom = true
     @State private var holding = true
@@ -131,23 +132,27 @@ struct ChatView: View {
 struct ArchivedBar: View {
     var chat: ChatModel
 
+    private var line: String {
+        if chat.restoring { return chat.restoreSlow ? "Возвращаю, это дольше обычного…" : "Возвращаю чат…" }
+        if let why = chat.restoreError { return "Не вернулось: \(why)" }
+        if chat.archived != "place" { return "Чат закрыт" }
+        return chat.canRestore ? "Рабочее место в архиве" : "Рабочее место в архиве. Вернуть его пока можно только на Маке"
+    }
+
     var body: some View {
         HStack(spacing: 10) {
             Image(systemName: "archivebox").font(.system(size: 16)).foregroundStyle(Theme.dim)
-            Text(chat.archived != "place" ? "Чат закрыт" : chat.canRestore ? "Рабочее место в архиве" : "Рабочее место в архиве. Вернуть его пока можно только на Маке")
-                .font(.ui(15)).foregroundStyle(Theme.text).lineLimit(2).fixedSize(horizontal: false, vertical: true)
+            Text(line).font(.ui(15)).foregroundStyle(Theme.text).lineLimit(3).fixedSize(horizontal: false, vertical: true)
                 .accessibilityIdentifier("archivedText")
             Spacer(minLength: 4)
-            if chat.canRestore {
+            if chat.restoring {
+                ProgressView().frame(width: 40, height: 40).accessibilityIdentifier("restoring")
+            } else if chat.canRestore {
                 Button { Task { await chat.restore() } } label: {
-                    ZStack {
-                        Text("Вернуть").font(.ui(15, .semibold)).foregroundStyle(Theme.onSolid).opacity(chat.restoring ? 0 : 1)
-                        if chat.restoring { ProgressView().tint(Theme.onSolid) }
-                    }
-                    .padding(.horizontal, 18).frame(height: 40).background(Theme.solid, in: .capsule).contentShape(.capsule)
+                    Text(chat.restoreError == nil ? "Вернуть" : "Повторить").font(.ui(15, .semibold)).foregroundStyle(Theme.onSolid)
+                        .padding(.horizontal, 18).frame(height: 40).background(Theme.solid, in: .capsule).contentShape(.capsule)
                 }
-                .buttonStyle(.plain).disabled(chat.restoring)
-                .accessibilityLabel(chat.restoring ? "Возвращаю" : "Вернуть").accessibilityIdentifier("unarchive")
+                .buttonStyle(.plain).accessibilityIdentifier("unarchive")
             }
         }
         .padding(.leading, 18).padding(.trailing, chat.canRestore ? 8 : 18).padding(.vertical, chat.canRestore ? 8 : 14)

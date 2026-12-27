@@ -48,7 +48,7 @@ final class Push: NSObject, UIApplicationDelegate, @preconcurrency UNUserNotific
 
     func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent n: UNNotification) async -> UNNotificationPresentationOptions {
         let sid = n.request.content.userInfo["sid"] as? String ?? ""
-        return Push.model?.path.last == .chat(sid) ? [] : [.banner, .list, .sound]
+        return Push.model?.isOpen(sid) == true ? [] : [.banner, .list, .sound]
     }
 
     func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive r: UNNotificationResponse) async {

@@ -26,7 +26,10 @@ final class FixtureTests: XCTestCase {
 
     func open(_ title: String) {
         let row = el("tab-\(title)")
-        XCTAssertTrue(row.waitForExistence(timeout: 20), "нет вкладки \(title)")
+
+        if !row.waitForExistence(timeout: 5) { for _ in 0..<3 where !row.exists { app.swipeUp(); sleep(1) } }
+        for _ in 0..<4 where !row.exists { app.swipeDown(); sleep(1) }
+        XCTAssertTrue(row.waitForExistence(timeout: 10), "нет вкладки \(title)")
         row.tap()
         XCTAssertTrue(el("chatTitle").waitForExistence(timeout: 10), "чат не открылся")
         sleep(3)
@@ -462,15 +465,37 @@ final class FixtureTests: XCTestCase {
         XCTAssertTrue(app.staticTexts["ждёт: рабочее место в архиве"].exists, "сообщение не говорит про архив")
         XCTAssertFalse(app.staticTexts["в очереди Кондуктора"].exists)
         sleep(2); shot("88-place-dark"); look("light"); shot("89-place-light"); look("dark")
+
+        let said = app.textViews.matching(NSPredicate(format: "value CONTAINS 'Раздел 1 проверен'")).firstMatch
+        XCTAssertTrue(said.waitForExistence(timeout: 5), "переписки нет")
         el("unarchive").tap()
-        sleep(1); shot("89a-place-returning")
-        XCTAssertTrue(el("composerField").waitForExistence(timeout: 15), "продолжение чата не открылось")
+        XCTAssertTrue(el("restoring").waitForExistence(timeout: 2), "не видно, что возвращается")
+        XCTAssertTrue(el("archivedText").label.contains("Возвращаю"))
+        shot("89a-place-returning")
+        XCTAssertTrue(el("unarchive").waitForExistence(timeout: 10), "нет повтора")
+        XCTAssertEqual(el("archivedText").label, "Не вернулось: Кондуктор не успел создать рабочее место")
+        shot("89b-place-failed")
+        el("unarchive").tap()
+        var kept = true
+        let until = Date().addingTimeInterval(20)
+        while Date() < until, !el("composerField").exists { kept = kept && said.exists && el("chatTitle").exists }
+        XCTAssertTrue(el("composerField").exists, "поле ввода не появилось на том же экране")
+        XCTAssertTrue(kept && said.exists, "переписка пропадала с экрана")
+        XCTAssertFalse(el("archivedText").exists)
         XCTAssertTrue((el("composerField").value as? String ?? "").contains("Продолжи с того же места"), "неотправленное не попало в черновик")
-        XCTAssertTrue(el("chatTitle").label.contains("Место на полке"), "у продолжения другое имя")
-        sleep(2); shot("89b-place-back-dark"); look("light"); shot("89c-place-back-light"); look("dark")
+        sleep(1); shot("89c-place-back-dark"); look("light"); shot("89d-place-back-light"); look("dark")
+        el("composerField").tap(); sleep(1)
+        el("composerField").typeText(" и дальше")
+        el("sendButton").tap()
+        XCTAssertTrue(app.textViews.matching(NSPredicate(format: "value CONTAINS 'Помню раздел 1'")).firstMatch.waitForExistence(timeout: 15), "ответа из живого чата нет")
+        XCTAssertTrue(get("/api/log").contains("POST /api/tabs/b0000000-0000-4000-8000-000000000017/send"), "сообщение ушло не в живой чат")
+        sleep(1); shot("89e-place-sent")
         back()
-        onShelf(); el("unarchive").tap()
-        XCTAssertTrue(el("composerField").waitForExistence(timeout: 15), "второе нажатие не открыло продолжение")
+        app.terminate(); app.launch()
+        XCTAssertTrue(el("history").waitForExistence(timeout: 20)); el("history").tap()
+        XCTAssertTrue(shelf.waitForExistence(timeout: 10)); shelf.tap()
+        XCTAssertTrue(el("composerField").waitForExistence(timeout: 15), "прежний чат не перешёл в продолжение")
+        XCTAssertEqual(get("/api/log").components(separatedBy: "/unarchive").count - 1, 2, "лишний возврат")
         back()
         let old = app.buttons.containing(NSPredicate(format: "label CONTAINS 'Старая задача'")).firstMatch
         XCTAssertTrue(old.waitForExistence(timeout: 10))

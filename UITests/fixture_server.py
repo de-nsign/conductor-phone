@@ -232,7 +232,8 @@ SHELF = 'b0000000-0000-4000-8000-000000000013'
 BACK_TAB = tab(BACKED, 'Место на полке', 'app', 'ws-back-0001')
 SHELF_TAB = tab(SHELF, 'Место на полке', 'app', 'ws-shelf-001')
 OLD_TAB = tab(OLD, 'Старая задача', 'app', 'ws-old-0001')
-BACK = {'on': False, 'place': 0}
+BACK = {'on': False, 'place': 0, 'said': []}
+SHELF_ITEMS = turn(1, 2)
 FILES = {'phone/README.md': '# Кондуктор с телефона\n\nВкладки Кондуктора на iPhone: список, переписка, отправка текстом, '
          'голосом и с фото.\n\n- **Ссылки** нажимаются все.\n- Файл открывается экраном чтения.\n\n```\nbash phone/ios/build.sh\n```\n'}
 LOG = []
@@ -242,7 +243,7 @@ APP = {'build': 0}
 
 def items_of(sid):
     if sid in (SHELF, BACKED):
-        return turn(1, 2)
+        return SHELF_ITEMS + (BACK['said'] if sid == BACKED else [])
     return SIZE_ITEMS if sid == SIZES else THINK_ITEMS if sid == THINK else LINK_ITEMS if sid == LINKS else ASK_ITEMS if sid == ASK else TEXT_ITEMS if sid == TEXT else PIC_ITEMS if sid == PICS else GALLERY_ITEMS if sid == GALLERY else TABLE_ITEMS if sid == TABLES else CHATS.get(sid, CHATS[DONE])
 
 def page(items, turns, before=None):
@@ -365,7 +366,7 @@ class H(BaseHTTPRequestHandler):
             held = {} if parts[2] != OLD else {'queue': [{'id': 'q1', 'text': 'Продолжи с того же места', 'failed': False}],
                                                **({'paused': True} if BACK['on'] else {'archived': 'chat', 'can_restore': True})}
             if parts[2] == SHELF:
-                held = {'archived': 'place', 'can_restore': True, 'queue': [{'id': 'q2', 'text': 'Продолжи с того же места', 'failed': False}]}
+                held = {'archived': 'place', 'can_restore': True, **({'moved': BACKED} if BACK['place'] > 1 else {}), 'queue': [{'id': 'q2', 'text': 'Продолжи с того же места', 'failed': False}]}
             turns = int(q.get('turns') or 0) or len(items)
             if 'db' in q:
                 db = int(q['db'])
@@ -400,6 +401,8 @@ class H(BaseHTTPRequestHandler):
             time.sleep(2)
             BACK['place'] += 1
             if BACK['place'] == 1:
+                return self._json({'ok': False, 'error': 'Кондуктор не успел создать рабочее место'}, 502)
+            if BACK['place'] == 2:
                 TABS.append(BACK_TAB)
             return self._json({'ok': True, 'id': BACKED, 'draft': 'Продолжи с того же места'})
         if len(parts) == 4 and parts[3] == 'unarchive':
@@ -408,6 +411,9 @@ class H(BaseHTTPRequestHandler):
                 return self._json({'ok': False, 'ask': 'Ветки feature/old больше нет: её удалили или переименовали.'})
             BACK['on'] = True
             TABS.append(OLD_TAB)
+        if len(parts) == 4 and parts[2] == BACKED and parts[3] == 'send':
+            BACK['said'] += [{'k': 'user', 'text': json.loads(body)['text'], 'ts': NOW, 'id': 'u-back'},
+                             {'k': 'text', 'text': 'Помню раздел 1, продолжаю.', 'ts': NOW}, {'k': 'end', 'ts': NOW}]
         if self.path == '/api/new':
             NEW.update(at=time.time(), asked=0)
             return self._json({'ok': True, 'state': 'creating', 'id': '', 'key': 'k'})
