@@ -252,13 +252,19 @@ struct ImageViewer: View {
     }
 }
 
+final class ZoomScroll: UIScrollView {
+    var laidOut: ((UIScrollView) -> Void)?
+    override func layoutSubviews() { super.layoutSubviews(); laidOut?(self) }
+}
+
 struct ZoomView: UIViewRepresentable {
     var image: UIImage
     var onClose: () -> Void
 
     func makeCoordinator() -> Coord { Coord(self) }
     func makeUIView(context: Context) -> UIScrollView {
-        let sv = UIScrollView()
+        let sv = ZoomScroll()
+        sv.laidOut = { [weak c = context.coordinator] in c?.layout($0) }
         sv.delegate = context.coordinator
         sv.minimumZoomScale = 1; sv.maximumZoomScale = 6
         sv.showsVerticalScrollIndicator = false; sv.showsHorizontalScrollIndicator = false
@@ -274,7 +280,7 @@ struct ZoomView: UIViewRepresentable {
         return sv
     }
     func updateUIView(_ sv: UIScrollView, context: Context) {
-        context.coordinator.layout(sv)
+        context.coordinator.parent = self
     }
 
     final class Coord: NSObject, UIScrollViewDelegate {
@@ -284,7 +290,7 @@ struct ZoomView: UIViewRepresentable {
         init(_ p: ZoomView) { parent = p }
 
         func layout(_ sv: UIScrollView) {
-            guard let iv, sv.bounds.size != laid, sv.bounds.width > 0 else { return }
+            guard let iv, sv.bounds.size != laid, sv.bounds.width > 24, sv.bounds.height > 24 else { return }
             laid = sv.bounds.size
             let s = parent.image.size
             let pad: CGFloat = 12
@@ -294,9 +300,8 @@ struct ZoomView: UIViewRepresentable {
             sv.contentSize = iv.frame.size
             let fitW = (sv.bounds.width - 2 * pad) / iv.frame.width
             sv.maximumZoomScale = max(4, s.width / iv.frame.width * 2, fitW * 2)
-            if iv.frame.height * fitW > sv.bounds.height * 2 { sv.zoomScale = fitW }
             center(sv)
-            if sv.zoomScale > 1 { sv.contentOffset = CGPoint(x: 0, y: -sv.contentInset.top) }
+            sv.contentOffset = CGPoint(x: -sv.contentInset.left, y: -sv.contentInset.top)
         }
         func center(_ sv: UIScrollView) {
             guard let iv else { return }
