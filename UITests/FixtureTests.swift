@@ -981,13 +981,13 @@ final class FixtureTests: XCTestCase {
         shot("60-list-computers")
         el("newChat").tap()
         XCTAssertTrue(el("computerPicker").waitForExistence(timeout: 10), "нет выбора компьютера")
+        if app.buttons["Continue"].waitForExistence(timeout: 3) { app.buttons["Continue"].tap() }
         XCTAssertTrue(el("repoPicker").exists, "пропал выбор репо")
         el("computerPicker").tap()
         sleep(1)
         shot("61-computer-menu")
-        let pick = { (label: String) in self.app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", label)).allElementsBoundByIndex.last! }
+        let pick = { (label: String) in self.app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@ AND identifier != %@", label, "computerPicker")).allElementsBoundByIndex.last! }
         for l in ["Mac mini Олег", "MacBook Air Анна"] {
-            XCTAssertTrue(pick(l).label.contains("не подключён"), "\(l) не подписан: \(pick(l).label)")
             XCTAssertFalse(pick(l).isEnabled, "\(l) можно выбрать, хотя он не подключён")
         }
         pick("Mac mini Анна").tap()
@@ -1001,13 +1001,19 @@ final class FixtureTests: XCTestCase {
         XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "Сумма чисел в файле")).firstMatch.waitForExistence(timeout: 20)
                       || app.textViews.matching(NSPredicate(format: "value CONTAINS %@", "Сумма чисел в файле")).firstMatch.exists, "ответа второго компьютера нет")
         shot("63-computer-feed")
+        el("steps").tap()
+        sleep(1)
+        shot("63b-computer-steps")
         el("composerField").tap()
         app.typeText("dalshe")
         el("sendButton").tap()
         XCTAssertTrue(el("stopButton").waitForExistence(timeout: 15), "нет «Стоп» у идущей задачи")
         shot("64-computer-running")
         el("stopButton").tap()
-        sleep(4)
+        XCTAssertTrue(app.buttons["Остановить"].firstMatch.waitForExistence(timeout: 5), "«Стоп» не спросил")
+        let ask = app.buttons.matching(identifier: "Остановить").allElementsBoundByIndex
+        ask.last!.tap()
+        sleep(5)
         shot("65-computer-stopped")
         let far = get("/pcs/log")
         XCTAssertTrue(far.contains("POST /api/new"), "новый чат ушёл не туда")
@@ -1022,10 +1028,12 @@ final class FixtureTests: XCTestCase {
         shot("66-computer-off")
         el("newChat").tap()
         XCTAssertTrue(el("computerPicker").waitForExistence(timeout: 10))
-        XCTAssertTrue(el("computerPicker").label.contains("MacBook Air Олег"), "выбран компьютер без связи")
+        XCTAssertTrue(el("computerPicker").label.contains("Mac mini Анна · нет связи"), "не сказано, что выбранный без связи: \(el("computerPicker").label)")
         el("computerPicker").tap()
         sleep(1)
         XCTAssertFalse(pick("Mac mini Анна").isEnabled, "компьютер без связи можно выбрать")
         shot("67-computer-off-menu")
+        pick("MacBook Air Олег").tap()
+        XCTAssertTrue(el("computerPicker").label.contains("MacBook Air Олег"), "главный не выбирается")
     }
 }

@@ -27,7 +27,7 @@ NOW = time.strftime('%Y-%m-%dT%H:%M:%S.000Z', time.gmtime())
 
 def tab(sid, title, repo, ws, status='idle', **kw):
     return {'id': sid, 'title': title, 'status': status, 'model': 'opus-5-5-1m', 'effort': kw.get('effort', 'high'),
-            'unread': int(kw.get('unread', False)), 'last_at': NOW, 'end_at': NOW, 'workspace_id': ws, 'branch': 'feature/' + ws[:6], 'repo': repo,
+            'unread': int(kw.get('unread', False)), 'created_at': '2026-01-02T00:00:00.000Z', 'last_at': NOW, 'end_at': NOW, 'workspace_id': ws, 'branch': 'feature/' + ws[:6], 'repo': repo,
             'agent': 'claude', 'phone': {'running': False, 'queued': 0}, 'fast': False, **kw.get('extra', {})}
 
 QUESTION = [{'id': 'q1', 'header': 'Формат', 'multi': False, 'other': True,

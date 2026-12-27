@@ -539,7 +539,7 @@ final class AppModel {
         var r = try await api.act("/api/new", body, forever: true, onRetry: lost)
         let key = r.s("key") ?? body["key"] ?? ""
         while r.s("state") == "creating" {
-            onNote(body["repo"] == nil ? "\(who) принял, создаётся вкладка…" : "\(who) принял, создаётся рабочее место…")
+            onNote(body["repo"] == nil ? "\(who) принял, создаётся вкладка…" : pc.isEmpty ? "Мак принял, создаётся рабочее место…" : "Компьютер принял, готовит папку задачи…")
             try await Task.sleep(for: .seconds(1))
             r = try await api.again(forever: true, onRetry: lost) { try await api.get("/api/new?key=" + q(key)) }
         }

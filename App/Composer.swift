@@ -8,6 +8,7 @@ struct Attachment: Identifiable {
     var name: String
     var state = "up"
     var data: Data?
+    var pc = ""
     var mention: String?
 }
 
@@ -204,7 +205,7 @@ struct Composer: View {
             Button("Остановить", role: .destructive, action: onStop)
         }
         .onChange(of: wsId) { _, _ in files = [] }
-        .onChange(of: pc) { _, _ in for f in files { mark(f.id) { $0.state = "up"; $0.mention = nil }; upload(f) } }
+        .onChange(of: pc) { _, to in for f in files { upload(f, to: to) } }
         .onAppear { if focusOnAppear { open = true; focused = true } }
         .onDisappear { if rec.recording { rec.cancel(); model.recording = false } }
     }
@@ -225,18 +226,21 @@ struct Composer: View {
         let a = Attachment(image: small.preparingThumbnail(of: CGSize(width: 180, height: 180)) ?? small, name: name,
                            data: small.jpegData(compressionQuality: 0.88))
         files.append(a)
-        upload(a)
+        upload(a, to: pc)
     }
-    private func upload(_ a: Attachment) {
-        let to = pc, api = model.api(pc: pc), ws = wsId ?? "", name = a.name
+    private func upload(_ a: Attachment, to: String) {
+        mark(a.id) { $0.state = "up"; $0.mention = nil; $0.pc = to }
+
+        let current = { files.first { $0.id == a.id }?.pc == to }
+        let api = model.api(pc: to), ws = wsId ?? "", name = a.name
         Task {
             guard let data = a.data else { mark(a.id) { $0.state = "err" }; return }
             do {
                 let r = try await api.again { try await api.postBlob("/api/attach?ws=\(q(ws))&name=\(q(name))", data, type: "image/jpeg") }
-                guard to == pc else { return }
+                guard current() else { return }
                 mark(a.id) { $0.state = "ok"; $0.mention = r.s("mention"); $0.name = r.s("name") ?? name }
             } catch {
-                guard to == pc else { return }
+                guard current() else { return }
                 mark(a.id) { $0.state = "err" }
                 model.alert = "Фото не загрузилось: \(error.localizedDescription)"
             }

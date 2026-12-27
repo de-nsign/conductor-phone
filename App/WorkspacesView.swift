@@ -48,7 +48,7 @@ struct WorkspacesView: View {
             }
             ForEach(model.computers.filter { $0.connected && model.isOff($0.id) }) { c in
                 if !model.pcLabel(c.id).isEmpty {
-                    Text("\(c.label): нет связи").font(.ui(13)).foregroundStyle(Theme.dim).padding(.vertical, 4)
+                    Text("\(c.label): \(model.offText(c.id))").font(.ui(13)).foregroundStyle(Theme.dim).padding(.vertical, 4)
                         .accessibilityIdentifier("off-\(c.label)").plainRow()
                 }
             }
@@ -148,7 +148,7 @@ struct TabRow: View {
 
     var body: some View {
         let st = tab.state, unread = model.isUnread(tab)
-        let meta = [model.isOff(tab.pc) && !context.isEmpty ? "нет связи" : st.text, tab.queued > 0 ? "\(tab.queued) queued" : "", context].filter { !$0.isEmpty }.joined(separator: " · ")
+        let meta = [model.isOff(tab.pc) && !context.isEmpty ? model.offText(tab.pc) : st.text, tab.queued > 0 ? "\(tab.queued) queued" : "", context].filter { !$0.isEmpty }.joined(separator: " · ")
         Button { model.path.append(.chat(tab.id)) } label: {
             HStack(alignment: .top, spacing: 16) {
                 MatrixIcon(state: st, unread: unread).padding(.top, 3)

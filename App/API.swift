@@ -99,7 +99,7 @@ final class API: @unchecked Sendable {
 
     private func request(_ path: String, on base: URL? = nil, timeout: TimeInterval) throws -> URLRequest {
         guard let b = base ?? self.base, let u = URL(string: b.absoluteString + path) else {
-            throw APIError(message: "адрес Мака не задан", net: true)
+            throw APIError(message: lost, net: true)
         }
         var r = URLRequest(url: u, timeoutInterval: timeout)
         r.setValue(origin(b), forHTTPHeaderField: "Origin")

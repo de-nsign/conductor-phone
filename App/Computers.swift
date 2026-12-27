@@ -18,6 +18,8 @@ final class FarComputer {
     var models: [FavModel] = []
     var efforts: [String: [String]] = [:]
     var off = false
+    var denied = false
+    var why: String { denied ? "нет доступа" : "нет связи" }
     @ObservationIgnored private var fails = 0
     @ObservationIgnored private var saved = Date.distantPast
     @ObservationIgnored private var loop: Task<Void, Never>?
@@ -60,7 +62,9 @@ final class FarComputer {
 
     private func connect() async {
         for u in pc.urls.compactMap(API.normalize) {
-            if let r = try? await api.get("/api/tabs", on: u, timeout: 8), r["tabs"] != nil { api.base = u; return }
+            do {
+                if try await api.get("/api/tabs", on: u, timeout: 8)["tabs"] != nil { api.base = u; denied = false; return }
+            } catch let e as APIError { denied = e.status == 403 } catch {}
         }
     }
 
@@ -70,11 +74,14 @@ final class FarComputer {
         do {
             let r = try await api.get("/api/tabs", timeout: 10)
             let fresh = parse(r), was = off
-            fails = 0; off = false
+            fails = 0; off = false; denied = false
             if fresh != tabs || was { tabs = fresh; changed() }
             if Date.now.timeIntervalSince(saved) > 30 { saved = .now; keep("tabs", ["tabs": r.a("tabs")]) }
             if was || repos.isEmpty { await loadLists() }
-        } catch is CancellationError {} catch { lost() }
+        } catch is CancellationError {} catch {
+            denied = (error as? APIError)?.status == 403
+            lost()
+        }
     }
     private func lost() {
         fails += 1
@@ -99,6 +106,7 @@ extension AppModel {
     func api(sid: String) -> API { api(pc: pc(sid)) }
 
     func pcLabel(_ pc: String) -> String { computers.count > 1 ? computers.first { $0.id == pc }?.label ?? "" : "" }
+    func offText(_ pc: String) -> String { far(pc)?.why ?? "нет связи" }
     func isOff(_ pc: String) -> Bool { pc.isEmpty ? linkError != nil : far(pc)?.off ?? true }
 
     func canNotify(_ t: Tab) -> Bool { t.pc.isEmpty }

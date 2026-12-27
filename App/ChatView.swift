@@ -21,7 +21,7 @@ struct ChatView: View {
                 VStack(spacing: 8) {
                     if let live {
                         if model.isOff(live.pc), !model.pcLabel(live.pc).isEmpty {
-                            Text("\(model.pcLabel(live.pc)): нет связи").font(.ui(12)).foregroundStyle(Theme.dim).accessibilityIdentifier("chatOff")
+                            Text("\(model.pcLabel(live.pc)): \(model.offText(live.pc))").font(.ui(12)).foregroundStyle(Theme.dim).accessibilityIdentifier("chatOff")
                         }
                         if !model.uiWarn.isEmpty, live.pc.isEmpty {
                             Text("Сообщения уйдут мимо окна Кондуктора: \(model.uiWarn)").font(.ui(12)).foregroundStyle(Theme.yellow)
@@ -835,7 +835,7 @@ struct NewChatView: View {
         .sheet(isPresented: $showModels) { ModelSheet(current: mdl, lockAgent: false, pc: pc) { m in picked = (m.model, m.level, m.agent) } }
         .task {
             if preset != nil { await model.loadWorkspaces(); return }
-            if !pc.isEmpty, model.far(pc) == nil || model.isOff(pc) { pc = "" }
+            if !pc.isEmpty, model.far(pc) == nil { pc = "" }
             pickRepo()
             await loadRepos()
         }
@@ -850,7 +850,7 @@ struct NewChatView: View {
         if let f = model.far(at) { await f.loadLists() } else { await model.loadRepos() }
         guard at == pc else { return }
         pickRepo()
-        if model.repos(pc: at).isEmpty { model.alert = "Не загрузился список репо" + (at.isEmpty ? " с Мака" : ": \(model.pcLabel(at))") }
+        if model.repos(pc: at).isEmpty, at.isEmpty || !model.isOff(at) { model.alert = "Не загрузился список репо" + (at.isEmpty ? " с Мака" : ": \(model.pcLabel(at))") }
     }
 
     private func pickRepo() {
@@ -879,7 +879,7 @@ struct NewChatView: View {
     private var computerMenu: some View {
         Menu {
             ForEach(model.computers) { c in
-                let why = !c.connected ? "не подключён" : model.isOff(c.id) && !c.main ? "нет связи" : ""
+                let why = !c.connected ? "не подключён" : model.isOff(c.id) && !c.main ? model.offText(c.id) : ""
                 Button { pc = c.id } label: {
                     if c.id == pc { Label(c.label, systemImage: "checkmark") } else { Text(c.label) }
                     if !why.isEmpty { Text(why) }
@@ -889,7 +889,7 @@ struct NewChatView: View {
         } label: {
             HStack(spacing: 5) {
                 Image(systemName: "desktopcomputer").font(.system(size: 12, weight: .medium))
-                Text(model.pcLabel(pc)).font(.ui(14.5)).lineLimit(1)
+                Text(model.pcLabel(pc) + (!pc.isEmpty && model.isOff(pc) ? " · " + model.offText(pc) : "")).font(.ui(14.5)).lineLimit(1)
                 Image(systemName: "chevron.down").font(.system(size: 11, weight: .semibold))
             }
             .foregroundStyle(Theme.dim)
@@ -918,6 +918,9 @@ struct NewChatView: View {
     private func send(_ typed: String, _ mentions: [String], _ files: [String]) {
         guard preset != nil || repo != nil else {
             model.addDraft("new", typed); model.alert = "Выбери репо: список ещё не загрузился"; return
+        }
+        if !pc.isEmpty, model.isOff(pc) {
+            model.addDraft("new", typed); model.alert = "\(model.pcLabel(pc)): \(model.offText(pc)). Подожди или выбери другой компьютер"; return
         }
         sent = (typed, files); note = "отправляется…"
         let tok = token
