@@ -405,12 +405,12 @@ class H(BaseHTTPRequestHandler):
             return self._json({'repos': [{'id': 'r-site', 'name': 'site'}, {'id': 'r-app', 'name': 'app'}]})
         if parts == ['api', 'new']:
             NEW['asked'] += 1
-            if NEW['asked'] == 3:
+            if 3 <= NEW['asked'] <= 7:
                 self.send_response(502)
                 self.send_header('Content-Length', '0')
                 self.end_headers()
                 return None
-            done = time.time() - NEW['at'] > 6
+            done = time.time() - NEW['at'] > 9
             return self._json({'ok': True, 'state': 'sent' if done else 'creating', 'id': LIVE if done else ''})
         if parts == ['api', 'workspaces']:
             return self._json({'workspaces': [{'id': t['workspace_id'], 'name': t['title'], 'branch': t['branch'],
@@ -512,7 +512,7 @@ class H(BaseHTTPRequestHandler):
             n = sum(x.startswith('POST /api/transcribe') for x in LOG)
             LOG.append('POST /api/transcribe')
             if VOICE['slow'] or VOICE.get('fast'):
-                time.sleep(5 if VOICE['slow'] else 0)
+                time.sleep(9 if VOICE['slow'] else 0)
                 return self._json({'text': 'Проверка голоса'})
             return self._json({'error': 'расшифровка не вышла'}, 500) if n == 0 else self._json({'text': 'Проверка голоса'})
         LOG.append('POST ' + self.path + ' ' + body[:300])

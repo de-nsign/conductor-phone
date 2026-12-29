@@ -50,7 +50,7 @@ struct ChatView: View {
                 }
                 if let repo = t?.repo, !repo.isEmpty {
                     ToolbarItem(placement: .topBarTrailing) {
-                        Button { model.path.append(.new(repo: repo, pc: t?.pc)) } label: { Image(systemName: "plus") }
+                        Button { model.path.append(.new(repo: repo)) } label: { Image(systemName: "plus") }
                             .accessibilityLabel("Новый чат в \(repo)").accessibilityIdentifier("newHere")
                     }
                 }
@@ -798,17 +798,16 @@ struct NewChatView: View {
     private let from: String?
     @State private var repo: String?
 
-    @State private var pc: String
+    @State private var pc = ""
     @State private var picked: (model: String?, effort: String?, agent: String)?
     @State private var showModels = false
     @State private var sent: (text: String, files: [String])?
     @State private var note = "отправляется…"
     @State private var token = UUID()
 
-    init(preset: String? = nil, repo: String? = nil, pc: String? = nil) {
+    init(preset: String? = nil, repo: String? = nil) {
         self.preset = preset; from = repo
         _repo = State(initialValue: repo)
-        _pc = State(initialValue: preset != nil ? "" : pc ?? UserDefaults.standard.string(forKey: "newComputer") ?? "")
     }
 
     private var here: Workspace? { preset.flatMap { model.workspace($0) } }

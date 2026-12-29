@@ -4,7 +4,7 @@ struct DocRef: Hashable { var path: String; var base: String = ""; var sid: Stri
 
 enum Route: Hashable {
     case chat(String)
-    case new(ws: String? = nil, repo: String? = nil, pc: String? = nil)
+    case new(ws: String? = nil, repo: String? = nil)
     case history
     case doc(DocRef)
 }
@@ -784,7 +784,7 @@ final class AppModel {
                  agent: String, onNote: @escaping @Sendable (String) -> Void) async throws -> String {
         let key = API.newKey()
         var body = ["text": "", "agent": agent, "key": key]
-        if let repo { body["repo"] = repo; UserDefaults.standard.set(repo, forKey: "newRepo"); UserDefaults.standard.set(pc, forKey: "newComputer") }
+        if let repo { body["repo"] = repo; UserDefaults.standard.set(repo, forKey: "newRepo") }
         if let ws { body["workspace_id"] = ws }
         if let model { body["model"] = model }
         if let effort { body["effort"] = effort }
