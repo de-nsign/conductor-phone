@@ -72,6 +72,7 @@ final class AppModel {
     @ObservationIgnored private var own: [Tab] = []
     private(set) var computers: [Computer] = []
     private(set) var others: [String: FarComputer] = [:]
+    var listPc = ""
     private(set) var home: [String: String] = [:]
     var loaded = false
     var workspaces: [Workspace] = []

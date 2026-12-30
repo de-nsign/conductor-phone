@@ -891,30 +891,9 @@ struct NewChatView: View {
         } else {
             HStack(spacing: 18) {
                 repoMenu
-                if model.computers.count > 1 { computerMenu }
+                if model.computers.count > 1 { ComputerMenu(pc: $pc).accessibilityIdentifier("computerPicker") }
             }
         }
-    }
-
-    private var computerMenu: some View {
-        Menu {
-            ForEach(model.computers) { c in
-                let why = !c.connected ? "не подключён" : model.isOff(c.id) && !c.main ? model.offText(c.id) : ""
-                Button { pc = c.id } label: {
-                    if c.id == pc { Label(c.label, systemImage: "checkmark") } else { Text(c.label) }
-                    if !why.isEmpty { Text(why) }
-                }
-                .disabled(!why.isEmpty)
-            }
-        } label: {
-            HStack(spacing: 5) {
-                Image(systemName: "desktopcomputer").font(.system(size: 12, weight: .medium))
-                Text(model.pcLabel(pc) + (!pc.isEmpty && model.isOff(pc) ? " · " + model.offText(pc) : "")).font(.ui(14.5)).lineLimit(1)
-                Image(systemName: "chevron.down").font(.system(size: 11, weight: .semibold))
-            }
-            .foregroundStyle(Theme.dim)
-        }
-        .accessibilityIdentifier("computerPicker")
     }
 
     private var repoMenu: some View {

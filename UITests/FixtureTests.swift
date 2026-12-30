@@ -1076,7 +1076,7 @@ final class FixtureTests: XCTestCase {
     }
 
     func testComputers() {
-        let pick = { (label: String) in self.app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@ AND identifier != %@", label, "computerPicker")).allElementsBoundByIndex.last! }
+        let pick = { (label: String) in self.app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@ AND NOT identifier IN %@", label, ["computerPicker", "listComputer"])).allElementsBoundByIndex.last! }
         _ = get("/pcs/new")
         app.terminate(); app.launch()
         XCTAssertTrue(el("newChat").waitForExistence(timeout: 20)); sleep(6)
@@ -1091,10 +1091,22 @@ final class FixtureTests: XCTestCase {
 
         _ = get("/pcs/on")
         app.terminate(); app.launch()
-        XCTAssertTrue(el("tab-Счёт строк").waitForExistence(timeout: 20), "чата второго компьютера нет в общем списке")
+        XCTAssertTrue(el("tab-Выделение текста").waitForExistence(timeout: 20), "нет чатов главного")
+        sleep(6)
+        XCTAssertFalse(el("tab-Счёт строк").exists, "чат второго компьютера в главном списке")
+        XCTAssertTrue(el("listComputer").label.contains("MacBook Air Олег"), "в списке стоит не главный: \(el("listComputer").label)")
+        shot("59b-list-main")
+        el("listComputer").tap()
+        sleep(1)
+        shot("59c-list-computer-menu")
+        pick("Mac mini Анна").tap()
+        XCTAssertTrue(el("tab-Счёт строк").waitForExistence(timeout: 10), "чаты второго не открылись через выбор")
+        XCTAssertFalse(el("tab-Выделение текста").exists, "вместе с чатами второго остались чаты главного")
         XCTAssertTrue(el("tab-Счёт строк").label.contains("Mac mini Анна"), "у чата нет подписи компьютера: \(el("tab-Счёт строк").label)")
-        XCTAssertTrue(el("tab-Выделение текста").label.contains("MacBook Air Олег"), "у чата главного нет подписи")
         shot("60-list-computers")
+        el("history").tap()
+        XCTAssertTrue(app.staticTexts["Прошлый счёт"].waitForExistence(timeout: 10), "в «Истории» не выбранный компьютер")
+        back()
         el("newChat").tap()
         XCTAssertTrue(el("computerPicker").waitForExistence(timeout: 10), "нет выбора компьютера")
         if app.buttons["Continue"].waitForExistence(timeout: 3) { app.buttons["Continue"].tap() }
@@ -1140,8 +1152,11 @@ final class FixtureTests: XCTestCase {
 
         _ = get("/pcs/off")
         app.terminate(); app.launch()
-        XCTAssertTrue(el("off-Mac mini Анна").waitForExistence(timeout: 40), "не сказано, что компьютер без связи")
-        XCTAssertTrue(el("tab-Проверка разделов: всё готово").exists, "список главного пропал")
+        XCTAssertTrue(el("tab-Проверка разделов: всё готово").waitForExistence(timeout: 20), "список главного пропал")
+        XCTAssertTrue(el("listComputer").label.contains("MacBook Air Олег"), "после перезапуска не главный: \(el("listComputer").label)")
+        sleep(12)
+        XCTAssertFalse(el("off-Mac mini Анна").exists, "о чужом компьютере сказано в главном списке")
+        XCTAssertFalse(el("tab-Счёт строк").exists, "чат второго компьютера в главном списке после перезапуска")
         shot("66-computer-off")
         el("newChat").tap()
         XCTAssertTrue(el("computerPicker").waitForExistence(timeout: 10))

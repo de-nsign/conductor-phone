@@ -106,6 +106,9 @@ extension AppModel {
     func api(sid: String) -> API { api(pc: pc(sid)) }
 
     func pcLabel(_ pc: String) -> String { computers.count > 1 ? computers.first { $0.id == pc }?.label ?? "" : "" }
+
+    var shownPc: String { computers.contains { $0.id == listPc } ? listPc : "" }
+    var listed: [Tab] { let pc = shownPc; return tabs.filter { $0.pc == pc } }
     func offText(_ pc: String) -> String { far(pc)?.why ?? "нет связи" }
     func isOff(_ pc: String) -> Bool { pc.isEmpty ? linkError != nil : far(pc)?.off ?? true }
 
@@ -114,6 +117,31 @@ extension AppModel {
     func efforts(pc: String) -> [String: [String]] { far(pc)?.efforts ?? efforts }
     func catalog(pc: String) -> [CatalogModel] { pc.isEmpty ? catalog : [] }
     func repos(pc: String) -> [Repo] { far(pc)?.repos ?? repos }
+}
+
+struct ComputerMenu: View {
+    @Environment(AppModel.self) private var model
+    @Binding var pc: String
+
+    var body: some View {
+        Menu {
+            ForEach(model.computers) { c in
+                let why = !c.connected ? "не подключён" : model.isOff(c.id) && !c.main ? model.offText(c.id) : ""
+                Button { pc = c.id } label: {
+                    if c.id == pc { Label(c.label, systemImage: "checkmark") } else { Text(c.label) }
+                    if !why.isEmpty { Text(why) }
+                }
+                .disabled(!why.isEmpty)
+            }
+        } label: {
+            HStack(spacing: 5) {
+                Image(systemName: "desktopcomputer").font(.system(size: 12, weight: .medium))
+                Text(model.pcLabel(pc) + (!pc.isEmpty && model.isOff(pc) ? " · " + model.offText(pc) : "")).font(.ui(14.5)).lineLimit(1)
+                Image(systemName: "chevron.down").font(.system(size: 11, weight: .semibold))
+            }
+            .foregroundStyle(Theme.dim)
+        }
+    }
 }
 
 private struct ChatComputerKey: EnvironmentKey { static let defaultValue = "" }

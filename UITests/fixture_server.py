@@ -342,6 +342,8 @@ class Far(BaseHTTPRequestHandler):
             self.send_header('Content-Length', str(len(body)))
             self.end_headers()
             return self.wfile.write(body)
+        if u.path == '/api/archive':
+            return self._json({'chats': [{**tab('c0000000-0000-4000-8000-000000000003', 'Прошлый счёт', 'app', 'far-0'), 'archived': True}], 'more': False})
         if u.path.endswith('/messages'):
             items = Far.items() if FAR_NEW in u.path else turn(1, 1)
             q = parse_qs(u.query)

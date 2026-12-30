@@ -46,8 +46,8 @@ jobs:
       max-parallel: 2
       matrix:
         include:
+          - { part: restore, tests: testRestore }
           - { part: text, tests: testWholeTextAndPlus testList testNewCreates }
-          - { part: rest, tests: testLiveChat testNewChat }
           - { part: pcs, tests: testComputers }
     steps:
       - uses: actions/checkout@v4

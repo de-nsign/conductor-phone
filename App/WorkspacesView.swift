@@ -15,7 +15,7 @@ struct WorkspacesView: View {
         let needle = search.trimmingCharacters(in: .whitespaces).lowercased()
         var order: [String] = []
         var byRepo: [String: [Tab]] = [:]
-        for t in model.tabs where !model.closing.contains(t.id) {
+        for t in model.listed where !model.closing.contains(t.id) {
             if !needle.isEmpty, !t.title.lowercased().contains(needle), !t.repo.lowercased().contains(needle) { continue }
             if byRepo[t.repo] == nil { order.append(t.repo) }
             byRepo[t.repo, default: []].append(t)
@@ -28,13 +28,17 @@ struct WorkspacesView: View {
     }
 
     var body: some View {
-        let repos = repos
+        let repos = repos, shown = model.shownPc
         List {
+            if model.computers.count > 1 {
+                ComputerMenu(pc: Binding(get: { shown }, set: { model.listPc = $0 }))
+                    .accessibilityIdentifier("listComputer").padding(.vertical, 4).plainRow()
+            }
             if !model.uiWarn.isEmpty {
                 Text("Сообщения ждут на Маке, до Кондуктора не дойти: \(model.uiWarn)")
                     .font(.ui(13)).foregroundStyle(Theme.yellow).plainRow()
             }
-            if let err = model.linkError, model.tabs.isEmpty {
+            if let err = model.linkError, shown.isEmpty, model.listed.isEmpty {
                 ContentUnavailableView {
                     Label("Нет связи с Маком", systemImage: "wifi.slash")
                 } description: { Text(err) } actions: {
@@ -47,7 +51,7 @@ struct WorkspacesView: View {
                     .font(.ui(15)).foregroundStyle(Theme.dim).frame(maxWidth: .infinity).padding(.top, 60).plainRow()
             }
             ForEach(model.strays) { UnsentRow(item: $0).plainRow() }
-            ForEach(model.computers.filter { $0.connected && model.isOff($0.id) }) { c in
+            ForEach(model.computers.filter { $0.id == shown && $0.connected && model.isOff($0.id) }) { c in
                 if !model.pcLabel(c.id).isEmpty {
                     Text("\(c.label): \(model.offText(c.id))").font(.ui(13)).foregroundStyle(Theme.dim).padding(.vertical, 4)
                         .accessibilityIdentifier("off-\(c.label)").plainRow()
@@ -307,17 +311,10 @@ struct HistoryView: View {
         loadingMore = m
         defer { loadingMore = false }
         do {
-
-            var far: [Tab] = []
-            if !m {
-                for (id, f) in model.others where !f.off {
-                    let got = (try? await f.api.get("/api/archive"))?.a("chats") ?? []
-                    far += got.map { var t = Tab($0); t.pc = id; model.setHome(t.id, id); return t }
-                }
-                if !far.isEmpty { chats = far }
-            }
-            let r = try await model.api.get("/api/archive?offset=\(m ? chats.filter { $0.pc.isEmpty }.count : 0)")
-            chats = ((m ? chats : far) + r.a("chats").map(Tab.init)).sorted { ($0.lastAt ?? "") > ($1.lastAt ?? "") }
+            let pc = model.shownPc
+            let r = try await model.api(pc: pc).get("/api/archive?offset=\(m ? chats.count : 0)")
+            let got = r.a("chats").map { var t = Tab($0); t.pc = pc; model.setHome(t.id, pc); return t }
+            chats = ((m ? chats : []) + got).sorted { ($0.lastAt ?? "") > ($1.lastAt ?? "") }
             more = r.b("more")
             if chats.isEmpty { state = "Закрытых чатов нет" }
         } catch { if m { model.alert = "Не загрузилось: \(error.localizedDescription)" } else { state = "Не загрузилось: \(error.localizedDescription)" } }
